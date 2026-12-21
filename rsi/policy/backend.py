@@ -57,6 +57,9 @@ class VLLMBackend(Backend):
         self.lora = None
         self.seed = seed
         self.calls = 0
+        # Only token ids and finish reasons are consumed. Policy.decode handles
+        # text once, after generation. Direct has no textual stop conditions.
+        self.token_only = os.getenv("RSI_TOKEN_ONLY") == "1"
 
     def load_adapter(self, path, version):
         from vllm.lora.request import LoRARequest
@@ -70,6 +73,8 @@ class VLLMBackend(Backend):
         for i, r in enumerate(requests):
             kw = dict(n=r.n, max_tokens=r.max_tokens, stop_token_ids=self.eos_ids, skip_special_tokens=False,
                       seed=r.sample_seed if r.sample_seed is not None else hash((self.seed, self.calls, i)) & 0x7fffffff)
+            if self.token_only:
+                kw['detokenize'] = False
             if r.greedy:
                 kw.update(temperature=0.0)
             else:

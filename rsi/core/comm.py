@@ -62,6 +62,10 @@ class Comm:
             self._nccl = dist.ProcessGroupNCCL(prefix, self.rank, self.world)
         flat = torch.cat([t.reshape(-1) for t in tensors])
         self._nccl.allreduce([flat]).wait()
+        if os.getenv('RSI_REUSE_BATCH') == '1':
+            pieces = flat.split([t.numel() for t in tensors])
+            torch._foreach_copy_(tensors, [p.view_as(t) for t, p in zip(tensors, pieces)])
+            return
         offset = 0
         for t in tensors:
             n = t.numel()

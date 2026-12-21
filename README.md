@@ -28,3 +28,17 @@ The check uses scripted generation and simulated workers. It validates the data 
 The default device pairs are 0–1 for Knights, 2–3 for Erdős, 4–5 for CRUX and 6–7 for OMEGA6. Each pair shares four global roots per full round and one optimizer update per root. Use a new output path for fresh training. Reusing an output path resumes its latest checkpoint. For example, set `ONLY=crux` to start only CRUX. Run the same commit and settings on resume. The launcher overrides YAML defaults for training memory, checkpoints, and evaluation intervals.
 
 A run is complete when its DONE file is written after final evaluation. Check the reported question count, last evaluation and checkpoint before using results. No model files, datasets, experiment logs or run outputs are included.
+
+### Optional throughput path (vLLM 0.7.3, PyTorch 2.5.1)
+
+Set `RSI_TOKEN_ONLY=1` to skip the unused incremental vLLM text output. Token IDs
+are still decoded by Policy. Set `RSI_REUSE_BATCH=1` to share the padded inputs
+between reference and policy passes and batch independent LoRA tensor operations.
+`RSI_FIXED_SETTINGS=1` stops on OOM instead of changing the training configuration.
+Run `python check_fast.py` to test gradient operations and call recovery.
+
+New checkpoints store each rank's generation counter. For a clean **single-launch**
+legacy run only, set `RSI_IMPORT_DIRECT_CALLS=1` after verifying the complete round
+and evaluation history and a clean stop. This import assumes four roots, G8,
+separate probe RNG, archived full evaluations and the original rank layout.
+Do not import a legacy run with retries, manual evaluations or pending evaluations.

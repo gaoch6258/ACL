@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
@@ -27,6 +28,7 @@ class Learner:
         from peft import LoraConfig, get_peft_model
         from transformers import AutoModelForCausalLM, AutoTokenizer
         self.cfg = cfg
+        self.fast = os.getenv('RSI_REUSE_BATCH') == '1'
         self.temperature = temperature
         cap = torch.cuda.get_device_capability()[0] if torch.cuda.is_available() else 0
         self.dtype = {'bf16': torch.bfloat16, 'fp16': torch.float16}.get(
@@ -86,9 +88,8 @@ class Learner:
                 out.append(piece(h, y, a))
         return torch.cat(out, 0)
 
-    def _forward(self, batch: list[TrainSample]):
-        """Left-padded forward; returns per-token log-probs of completions [B, C] and a mask.
-        The lm_head runs only on real completion tokens (no prompt or padding positions)."""
+    def _inputs(self, batch: list[TrainSample]):
+        """Build the exact same padded batch once for the frozen and trainable passes."""
         pad = self.tokenizer.pad_token_id
         seqs = [s.prompt_ids + s.completion_ids for s in batch]
         width = max(map(len, seqs))
@@ -96,8 +97,6 @@ class Learner:
         ids = torch.tensor([[pad] * (width - len(x)) + x for x in seqs], device='cuda')
         attn = torch.tensor([[0] * (width - len(x)) + [1] * len(x) for x in seqs], device='cuda')
         pos = (attn.cumsum(-1) - 1).clamp(min=0)
-        hidden = self._body(input_ids=ids, attention_mask=attn, position_ids=pos, use_cache=False).last_hidden_state
-        hidden = hidden[:, width - c - 1:-1]          # states predicting the last c tokens
         labels = ids[:, width - c:]
         lens = torch.tensor([len(s.completion_ids) for s in batch], device=ids.device)
         mask = torch.arange(c,device=ids.device)[None,:] >= (c - lens[:,None])
@@ -114,8 +113,14 @@ class Learner:
                 local += [lut.get(t, 0) for t in s.completion_ids]   # labels index into the allowed set
             allowed = torch.tensor(rows, device='cuda')
             flat_labels = torch.tensor(local, device='cuda')
+        return ids, attn, pos, c, mask, flat_labels, allowed
+
+    def _forward(self, inputs):
+        ids, attn, pos, c, mask, flat_labels, allowed = inputs
+        hidden = self._body(input_ids=ids, attention_mask=attn, position_ids=pos, use_cache=False).last_hidden_state
+        hidden = hidden[:, ids.size(1) - c - 1:-1]          # states predicting the last c tokens
         flat = self._token_logprobs(hidden[mask], flat_labels, allowed)
-        out = torch.zeros(labels.shape, dtype=flat.dtype, device=flat.device)
+        out = torch.zeros(mask.shape, dtype=flat.dtype, device=flat.device)
         out = out.masked_scatter(mask, flat)
         return out, mask
 
@@ -160,10 +165,20 @@ class Learner:
                 r['grad'] = math.sqrt(float(torch.stack([d.pow(2).sum() for d in delta.values()]).sum()))
                 r['sec'] = round(r['sec'] + time.time() - before[2], 3)
                 if self.cfg.role_balance:                      # set the increment aside; .grad goes back to before
-                    buf = self._role_grads.setdefault(before[0], {k: torch.zeros_like(v) for k, v in self.params.items()})
-                    for k, v in self.params.items():
-                        buf[k] += delta[k]
-                        v.grad = before[1][k].clone()
+                    if self.fast:
+                        buf = self._role_grads.get(before[0])
+                        if buf is None:
+                            self._role_grads[before[0]] = delta
+                        else:
+                            torch._foreach_add_(list(buf.values()), list(delta.values()))
+                        # The snapshots are independent clones and no longer needed.
+                        for k, v in self.params.items():
+                            v.grad = before[1][k]
+                    else:
+                        buf = self._role_grads.setdefault(before[0], {k: torch.zeros_like(v) for k, v in self.params.items()})
+                        for k, v in self.params.items():
+                            buf[k] += delta[k]
+                            v.grad = before[1][k].clone()
                 before = None
             if batch is None:
                 break
@@ -171,9 +186,10 @@ class Learner:
                 snap = {k: (v.grad.detach().clone() if v.grad is not None else torch.zeros_like(v)) for k, v in self.params.items()}
                 before = (role, snap, time.time())
                 stats['roles'].setdefault(role, dict(samples=0, tokens=0, padded=0, batches=0, sec=0.0))
+            inputs = self._inputs(batch)
             with torch.no_grad(), self.model.disable_adapter():
-                ref, _ = self._forward(batch)
-            cur, mask = self._forward(batch)
+                ref, _ = self._forward(inputs)
+            cur, mask = self._forward(inputs if self.fast else self._inputs(batch))
             adv = torch.tensor([s.advantage for s in batch], device='cuda')[:, None]
             w = torch.tensor([s.weight for s in batch], device='cuda')
             diff = ref - cur
@@ -183,10 +199,11 @@ class Learner:
             r = stats['roles'][role]
             self._role_weight[role] = self._role_weight.get(role, 0.0) + float(w.sum())
             r['samples'] += len(batch)
-            r['tokens'] += int(mask.sum())
+            ntokens = sum(len(s.completion_ids) for s in batch)
+            r['tokens'] += ntokens
             r['padded'] += len(batch) * max(len(s.prompt_ids) + len(s.completion_ids) for s in batch)
             r['batches'] += 1
-            stats['tokens'] += int(mask.sum())
+            stats['tokens'] += ntokens
             stats['samples'] += len(batch)
             stats['kl'] += float(((diff.exp() - diff - 1) * mask).sum())
         self.model.eval()
@@ -212,8 +229,13 @@ class Learner:
             norm = math.sqrt(float(torch.stack([t.pow(2).sum() for t in ts]).sum()))
             self.last_role_norms[r] = norm
             if norm > 0 and math.isfinite(norm) and total > 0:
-                for k in self.params:
-                    combined[k] += (allw[r] / total / norm) * buf[k]
+                scale = allw[r] / total / norm
+                if self.fast:
+                    # Keep multiply and add separate, including float32 rounding.
+                    torch._foreach_add_(list(combined.values()), torch._foreach_mul(ts, scale))
+                else:
+                    for k in self.params:
+                        combined[k] += scale * buf[k]
         for k, v in self.params.items():
             v.grad = combined[k]
         self._role_grads, self._role_weight = {}, {}

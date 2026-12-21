@@ -39,6 +39,7 @@ worker() (
              echo "stopped" >>"$out/events"; exit 0
         fi
         if grep -Eqi 'CUDA out of memory|OutOfMemoryError|CUBLAS_STATUS_ALLOC_FAILED' "$log"; then
+            if [[ ${RSI_FIXED_SETTINGS:-0} == 1 ]]; then break; fi
             gc=true; tok=4096
         elif ! grep -Eqi 'Connection reset|SIGKILL|NCCL.*(timeout|error)|Stale file handle' "$log"; then
             break

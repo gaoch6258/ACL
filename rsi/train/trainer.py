@@ -232,6 +232,7 @@ class Trainer:
         """Commit the pointer only after writing the checkpoint."""
         import torch
         ck = self.out / 'ckpt'
+        calls = self.comm.all_gather(getattr(self.policy.backend, 'calls', None))
         if self.comm.is_main:
             ck.mkdir(exist_ok=True)
             learner = self.policy.learner
@@ -240,7 +241,8 @@ class Trainer:
             torch.save(dict(adapter=learner.adapter_state() if learner else None,
                             optimizer=learner.opt.state_dict() if learner else None, round=self.round,
                             questions=self.questions, key_counts=dict(self.key_counts), config=self.cfg.to_dict(),
-                            role='main'), tmp)
+                            role='main', backend_calls=calls, policy_version=self.policy.version,
+                            eval_pending=(self.out / 'evaluated' / f'q{self.questions:06d}.pending').exists()), tmp)
             os.replace(tmp, target)
         self.comm.barrier()
         if self.comm.is_main:
@@ -266,6 +268,29 @@ class Trainer:
             self.policy.learner.load_state(state['adapter'], state['optimizer'])
         self.round, self.questions = state['round'], state['questions']
         self.key_counts = Counter(state['key_counts'])
+        if hasattr(self.policy.backend, 'calls'):
+            calls = state.get('backend_calls')
+            if calls is None and os.getenv('RSI_IMPORT_DIRECT_CALLS') == '1':
+                from rsi.train.continuity import legacy_calls
+                if not self.cfg.solve.probes[0].get('separate_rng') or not self.cfg.run.archive_evals:
+                    raise ValueError('Cannot infer legacy call stream')
+                calls = legacy_calls(self.out, self.round, self.questions, self.comm.world,
+                                     self.cfg.run.eval_splits, self.cfg.run.eval_every_questions)
+            if calls is not None:
+                if len(calls) != self.comm.world or not isinstance(calls[self.comm.rank], int):
+                    raise ValueError('Generation stream does not match the rank layout')
+                count = calls[self.comm.rank]
+                # A due checkpoint is committed before assess(). Count that evaluation
+                # only if it finished and the loop will not rerun it on resume.
+                folder = self.out / 'evaluated'
+                stem = f'q{self.questions:06d}'
+                if state.get('eval_pending') and not (folder / (stem + '.pending')).exists():
+                    if not (folder / (stem + '.done')).exists():
+                        raise ValueError('Missing evaluation completion marker')
+                    count += len(self.cfg.run.eval_splits or self.env.holdout_splits)
+                self.policy.backend.calls = count
+                self.policy.version = state.get('policy_version', self.round + 1) - 1
+                print(f'RSI_STREAM rank={self.comm.rank} round={self.round} calls={count}', flush=True)
         # Rounds written after the checkpoint are not part of this run's history any more.
         stale = [p for p in (self.out / 'rounds').glob('round-*.json') if int(p.stem.split('-')[1]) > self.round]
         if stale and self.comm.is_main:
