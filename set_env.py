@@ -7,6 +7,7 @@ import networkx as nx
 import ina_core as core
 from ina_core import compact, sign
 from rsi.core.types import Root
+from rsi.envs.base import payload
 from rsi.envs.ina_crux import FreeCrux, check
 from rsi.envs.ina_knights import FreeKnights
 from rsi.envs.set_tasks import FreeGraph, FreeMath
@@ -144,6 +145,14 @@ def build(e, o, mode, seed=17, induct=False):
         else:
             if b == "omega6":
                 check(o[0] == mode, "family")
+                # Match the compiler's accepted JSON wrappers before computing
+                # instance keys or inserting a structure into the history.
+                if mode != "polygon":
+                    data = payload(compact(o[1]))
+                    if mode == "linear2" and isinstance(data, dict):
+                        data = [data.get("coefficients"), data.get("solution")]
+                    check(isinstance(data, list), "math data")
+                    o = [mode, data]
             task = e.build(Root("", seed=seed), o)
         t = dict(
             obj=o,
@@ -153,6 +162,7 @@ def build(e, o, mode, seed=17, induct=False):
             mode=mode,
         )
     t["sig"] = signature(b, t["obj"])
+    hash(t["sig"][:2])
     return t
 
 

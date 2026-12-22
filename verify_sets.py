@@ -60,6 +60,22 @@ def check(data, extra):
             else Path(data) / Path(cfg.env.data_dir).relative_to("data"),
         )
         assert all(len(e.holdout(k)) == n for k, n in SIZES[b].items())
+        if b == "omega6":
+            mem = Memory()
+            for family, body in MATH.items():
+                if family == "polygon":
+                    continue
+                wrapper = (
+                    dict(coefficients=body[0], solution=body[1])
+                    if family == "linear2"
+                    else dict(data=body)
+                )
+                row = build(e, [family, wrapper], family)
+                plain = build(e, [family, body], family)
+                assert row["sig"] == plain["sig"] and row["key"] == plain["key"]
+                sig = row["sig"]
+                mem.add(family, sig[:2], (family, sig[2]), row["obj"], 4, 1)
+                assert mem.refs(family, random.Random(17))[0]["obj"] == [family, body]
         p = Fake()
         p.b = b
         for w in (False, True):

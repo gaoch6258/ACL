@@ -437,7 +437,13 @@ def main():
         if stale >= 8:
             save()
             raise RuntimeError("eight consecutive rounds without usable signal")
-        if pending or r % cfg.run.save_every == 0 or halted or r == limit:
+        if (
+            pending
+            or r % cfg.run.save_every == 0
+            or halted
+            or r == limit
+            or (formal and r <= 6)
+        ):
             save()
         if pending:
             assess()
