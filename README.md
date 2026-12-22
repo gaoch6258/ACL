@@ -1,3 +1,5 @@
+# [Inspire the Next Agent · CRUX 单卡训练与方案](INA.md)
+
 # Direct self-training
 
 Each run starts from Qwen2.5-3B-Instruct and trains one LoRA adapter on 60,000 Solver question groups. The Proposer generates exercises online. For a group with both correct and incorrect answers among eight samples, four additional direct answers estimate how often the model succeeds without an explicit reasoning trace. The Proposer score is `4p(1-p)(1-p_direct)` before duplicate penalties. Probe answers are excluded from Solver updates.
