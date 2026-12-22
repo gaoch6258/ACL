@@ -63,6 +63,14 @@ def mode_at(e, r):
     )
 
 
+def parse_trip_line(text):
+    """Short spelling of exactly the same four model-selected fields."""
+    fields = text.strip().split()
+    if len(fields) < 3 or not re.fullmatch("[2-7]{3,8}", fields[1]):
+        raise ValueError("compact trip fields")
+    return [fields[0], list(map(int, fields[1])), fields[2], fields[3:]]
+
+
 def trip(e, o):
     from rsi.envs.env30 import trip_task, valid_trip
 

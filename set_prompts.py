@@ -99,6 +99,16 @@ def prompt(e, mode, refs, prior, n, rng, retry, accepted):
             parts.append(
                 "Use new example strings containing words and digits and one GetToken or GetAll operation."
             )
+    if b == "trip" and retry >= 3:
+        parts.append(
+            "Instead of JSON, give ONE itinerary in compact notation. "
+            "Write route, durations, anchor letters, and optional extra flight pairs separated by spaces. "
+            "Use a permutation of ABC, one digit per city in ABC order (2 through 7), "
+            "one anchor letter or two distinct ones, then zero or more two-letter flights. "
+            "The syntax example above reads BCA 324 C AC. Change the visit order and durations. "
+            "One line only, no punctuation or explanations."
+        )
+        return "\n".join(parts)
     if retry >= 2:
         example = [mode, MATH[mode]] if b == "omega6" else SEED[b]
         parts.append(

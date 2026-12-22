@@ -45,6 +45,12 @@ class Fake:
                     "crux": '{"input":',
                 }[self.b]
                 s = draw(0)[len(start) :] if req.prompt.endswith(start) else "malformed"
+            if self.b == "trip" and getattr(self, "exercise_retry", False):
+                s = (
+                    "BCA 324 C AC"
+                    if req.prompt.endswith("Itinerary: ")
+                    else "malformed"
+                )
             out.append([(self.encode(s), s, False)] * req.n)
         return out
 
@@ -110,8 +116,14 @@ def check(data, extra):
                 assert all(abs(sum(z.weight for z in a) - 1) < 1e-6 for a in ss)
                 assert all(len(y["items"]) == 4 for y in x["sets"])
                 if w:
-                    assert all(y["invalid"] == 5 for y in x["sets"])
-                    assert all(z["attempt"] == 2 for y in x["sets"] for z in y["items"])
+                    assert all(
+                        y["invalid"] == (9 if b == "trip" else 5) for y in x["sets"]
+                    )
+                    assert all(
+                        z["attempt"] == (3 if b == "trip" else 2)
+                        for y in x["sets"]
+                        for z in y["items"]
+                    )
                 assert all(z["copy"] for y in x["sets"] for z in y["items"])
                 if r == 7:
                     assert all(y["refs"] for y in x["sets"])

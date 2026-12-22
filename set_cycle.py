@@ -8,7 +8,7 @@ from rsi.envs.base import last_tag, last_boxed_int
 import ina_core as core
 from ina_core import compact, mean
 from set_credit import credit, quality
-from set_env import build, signature, sims, mode_at, SEED
+from set_env import build, signature, sims, mode_at, SEED, parse_trip_line
 from set_prompts import prompt, CR, MATH
 
 AG = range(3)
@@ -134,6 +134,7 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory):
             batches.append(b)
             recs.append(b)
         for attempt in range(12):
+            short_trip = e.name == "trip" and attempt >= 3
             # On repeated malformed sets, request one missing line per draw.
             # The fixed family is context only. All problem data remains sampled.
             prefill = (
@@ -141,7 +142,7 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory):
                     "omega6": '["' + mode + '",',
                     "knights": '[["',
                     "fill": '["',
-                    "trip": '["',
+                    "trip": "Itinerary: " if short_trip else '["',
                     "erdos": '{"n":',
                     "crux": '{"input":',
                 }[e.name]
@@ -208,7 +209,11 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory):
                             break
                         seq = (pid + prefix, line)
                         try:
-                            o = json.loads(prefill + text)
+                            o = (
+                                parse_trip_line(text)
+                                if short_trip
+                                else json.loads(prefill + text)
+                            )
                             if e.name == "omega6" and not (
                                 isinstance(o, list) and len(o) == 2 and o[0] == mode
                             ):
@@ -249,6 +254,11 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory):
                             )
                             if isinstance(exc, json.JSONDecodeError):
                                 why += ":" + exc.msg[:28]
+                            elif (
+                                e.name == "trip"
+                                and type(exc).__name__ == "InvalidProposal"
+                            ):
+                                why += ":" + str(exc)[:32]
                             reasons[why] += 1
                             b["errors"].append(seq)
                             continue
