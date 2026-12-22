@@ -1,6 +1,8 @@
 # History-conditioned problem sets for Inspire the Next Agent
 
-This run uses one GPU per experiment and three rank-16 LoRA adapters on a frozen Qwen2.5-3B-Instruct. Each adapter both proposes and solves. All six benchmarks run both protocols with the full historical prompt, copy penalty, within-set diversity term and delayed credit. The underlying run revision is 1bbeae1. No historical weights are imported.
+This run uses one GPU per experiment and three rank-16 LoRA adapters on a frozen Qwen2.5-3B-Instruct. Each adapter both proposes and solves. All six benchmarks run both protocols with the full historical prompt, copy penalty, within-set diversity term and delayed credit. No historical weights are imported.
+
+Training revision 1bbeae1 retries incomplete sets as JSON lines. Revision 0eb0fea keeps both initial attempts and switches any remaining slots to one problem per completion. The assistant prefix supplies the opening JSON syntax and, for OMEGA6, the current family. The model supplies the content. The prefix is excluded from the loss. Rejected proposals still count toward proposer training. These versions share the same grader, reward, group accounting and held-out tests. The source hashes in each run's config identify the retry protocol. Record the protocol when comparing runs, because retries can change the sampled curriculum. Use matching revisions for controlled comparisons.
 
 ## Branches and accounting
 
