@@ -35,6 +35,16 @@ class Fake:
                 return json.dumps(o, separators=(",", ":"))
 
             s = "\n".join(draw(k) for k in range(4))
+            if getattr(self, "exercise_retry", False):
+                start = {
+                    "omega6": '["' + self.obj[0] + '",' if self.b == "omega6" else "",
+                    "knights": '[["',
+                    "trip": '["',
+                    "fill": '["',
+                    "erdos": '{"n":',
+                    "crux": '{"input":',
+                }[self.b]
+                s = draw(0)[len(start) :] if req.prompt.endswith(start) else "malformed"
             out.append([(self.encode(s), s, False)] * req.n)
         return out
 
@@ -53,6 +63,7 @@ def check(data, extra):
         p = Fake()
         p.b = b
         for w in (False, True):
+            p.exercise_retry = w
             f = initial(e) if w else None
             m = Memory()
             for r in range(1, 8):
@@ -82,6 +93,9 @@ def check(data, extra):
                 )
                 assert all(abs(sum(z.weight for z in a) - 1) < 1e-6 for a in ss)
                 assert all(len(y["items"]) == 4 for y in x["sets"])
+                if w:
+                    assert all(y["invalid"] == 5 for y in x["sets"])
+                    assert all(z["attempt"] == 2 for y in x["sets"] for z in y["items"])
                 assert all(z["copy"] for y in x["sets"] for z in y["items"])
                 if r == 7:
                     assert all(y["refs"] for y in x["sets"])

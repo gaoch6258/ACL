@@ -99,6 +99,13 @@ def prompt(e, mode, refs, prior, n, rng, retry, accepted):
             parts.append(
                 "Use new example strings containing words and digits and one GetToken or GetAll operation."
             )
+    if retry >= 2:
+        example = [mode, MATH[mode]] if b == "omega6" else SEED[b]
+        parts.append(
+            "Complete ONE problem only. Use exactly the JSON shape below, changing the content. Never include the scores, other items, or explanations. End immediately after the final bracket.\n"
+            + compact(example)
+        )
+        return "\n".join(parts)
     parts.append(
         f"Output exactly {n} new problems as JSON Lines. One complete JSON value per line, no outer list, blank lines, numbering, markdown, comments, answers or explanation. Stop after line {n}."
     )

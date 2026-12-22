@@ -134,12 +134,28 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory):
             batches.append(b)
             recs.append(b)
         for attempt in range(12):
+            # On repeated malformed sets, request one missing line per draw.
+            # The fixed family is context only. All problem data remains sampled.
+            prefill = (
+                {
+                    "omega6": '["' + mode + '",',
+                    "knights": '[["',
+                    "fill": '["',
+                    "trip": '["',
+                    "erdos": '{"n":',
+                    "crux": '{"input":',
+                }[e.name]
+                if attempt >= 2
+                else ""
+            )
             jobs = []
             gens = []
             for b in batches:
                 need = WIDTH - len(b["items"])
                 if not need:
                     continue
+                if prefill:
+                    need = 1
                 prior = b["prior"]
                 refs = b["refs"]
                 raw = prompt(
@@ -164,6 +180,7 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory):
                             )
                         ]
                     )
+                s += prefill
                 maxlen = min(4096 - len(policy.encode(s)), 192 * need + 32)
                 if maxlen < 64 * need:
                     raise ValueError("set context too long")
@@ -181,12 +198,17 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory):
                         break
                     if not ids:
                         raise RuntimeError("empty proposal")
-                    for prefix, line, text in split_ids(policy, ids):
+                    lines = (
+                        [([], ids, policy.decode(ids).strip())]
+                        if prefill
+                        else split_ids(policy, ids)
+                    )
+                    for prefix, line, text in lines:
                         if len(b["items"]) == WIDTH:
                             break
                         seq = (pid + prefix, line)
                         try:
-                            o = json.loads(text)
+                            o = json.loads(prefill + text)
                             if e.name == "omega6" and not (
                                 isinstance(o, list) and len(o) == 2 and o[0] == mode
                             ):
@@ -225,6 +247,8 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory):
                                 if type(exc) != ValueError
                                 else str(exc)[:40]
                             )
+                            if isinstance(exc, json.JSONDecodeError):
+                                why += ":" + exc.msg[:28]
                             reasons[why] += 1
                             b["errors"].append(seq)
                             continue
