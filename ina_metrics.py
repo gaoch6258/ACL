@@ -110,8 +110,14 @@ def append_ina(stats, roots):
     for b in keys:
         for tag, scheme in [("ina", "independent"), ("window", "window")]:
             roots[b + "_set_" + tag] = runs / b / scheme
+    if h == "63490558":
+        roots["fill_warm_ina"] = runs / "p0" / "fill" / "independent"
+    else:
+        trip = runs / "p0" / "trip" / "independent"
+        if (trip / "formal/rounds/round-000019.json").is_file():
+            roots["trip_set_ina"] = trip
     for key, root in roots.items():
-        bench, tag = key.replace("_set_", "_").split("_")
+        bench, tag = key.replace("_set_", "_").replace("_warm_", "_").split("_")
         assert tag in ("ina", "window")
         scheme = "independent" if tag == "ina" else "window"
         root = Path(root)
