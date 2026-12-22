@@ -22,7 +22,7 @@ def _processes():
             )
             if (
                 len(argv) >= 5
-                and Path(argv[-4]).name == "ina_run.py"
+                and Path(argv[-4]).name in ("ina_run.py", "set_run.py")
                 and argv[-3] in ("formal", "trial")
             ):
                 path = Path(argv[-1])
@@ -38,6 +38,9 @@ def _formal(d, bench, scheme, now):
     ns = {
         "knights": {"test": 500},
         "crux": {"test": 800},
+        "erdos": {"test": 296},
+        "trip": {"test": 1600},
+        "fill": {"test": 1200},
         "omega6": {"test_in": 600, "test_out": 300},
     }[bench]
     total = 29997 if scheme == "window" else 30000
@@ -97,8 +100,18 @@ def append_ina(stats, roots):
     active = _processes()
     states = {}
     now = int(time.time())
+    h = str(stats["host"])
+    keys = {
+        "62920116": ["knights", "erdos", "crux", "trip"],
+        "63490558": ["omega6", "fill"],
+    }[h]
+    runs = Path("/data/ningkong/gch") / ("ina-set-" + h) / "runs"
+    roots = dict(roots)
+    for b in keys:
+        for tag, scheme in [("ina", "independent"), ("window", "window")]:
+            roots[b + "_set_" + tag] = runs / b / scheme
     for key, root in roots.items():
-        bench, tag = key.split("_")
+        bench, tag = key.replace("_set_", "_").split("_")
         assert tag in ("ina", "window")
         scheme = "independent" if tag == "ina" else "window"
         root = Path(root)
