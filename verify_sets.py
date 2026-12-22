@@ -21,6 +21,9 @@ class Fake:
     def decode(self, ids):
         return bytes(ids).decode(errors="ignore")
 
+    def allowed(self, choice):
+        return list(map(ord, choice.options))
+
     def generate(self, reqs):
         out = []
         for req in reqs:
@@ -48,9 +51,12 @@ class Fake:
             if self.b == "trip" and getattr(self, "exercise_retry", False):
                 s = (
                     "BCA 324 C AC"
-                    if req.prompt.endswith("Trip")
+                    if req.prompt.endswith("Trip") and not self.force_code
                     else "malformed"
                 )
+            if req.choice:
+                assert self.force_code and req.choice.length == 6
+                s = "532444"
             out.append([(self.encode(s), s, False)] * req.n)
         return out
 
@@ -89,6 +95,7 @@ def check(data, extra):
             f = initial(e) if w else None
             m = Memory()
             for r in range(1, 8):
+                p.force_code = b == "trip" and not w and r % 2 == 0
                 p.obj = (
                     [mode_at(e, r), MATH[mode_at(e, r)]] if b == "omega6" else SEED[b]
                 )
@@ -116,8 +123,9 @@ def check(data, extra):
                 assert all(abs(sum(z.weight for z in a) - 1) < 1e-6 for a in ss)
                 assert all(len(y["items"]) == 4 for y in x["sets"])
                 if not w and b == "trip":
-                    assert all(y["invalid"] == 1 for y in x["sets"])
-                    assert all(i["attempt"] == 1 for y in x["sets"] for i in y["items"])
+                    assert all(y["invalid"] == (9 if p.force_code else 1) for y in x["sets"])
+                    assert sum(bool(v.allowed_ids) for a in ss for v in a) == (60 if p.force_code else 0)
+                    assert all(i["attempt"] == (3 if p.force_code else 1) for y in x["sets"] for i in y["items"])
                 if w:
                     assert all(
                         y["invalid"] == (9 if b == "trip" else 5) for y in x["sets"]

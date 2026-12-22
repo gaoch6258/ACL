@@ -63,6 +63,16 @@ def mode_at(e, r):
     )
 
 
+def parse_trip_code(text):
+    """Bijective emergency spelling for 6**6 three-city specifications."""
+    check(len(text) == 6 and all(c in "234567" for c in text), "trip digits")
+    r, a, b, c, anchor, flight = map(int, text)
+    route = ("ABC", "ACB", "BAC", "BCA", "CAB", "CBA")[r - 2]
+    dates = ("A", "B", "C", "AB", "AC", "BC")[anchor - 2]
+    extra = ([], ["AB"], ["AC"], ["BA"], ["BC"], ["CA"])[flight - 2]
+    return [route, [a, b, c], dates, extra]
+
+
 def parse_trip_line(text):
     """Short spelling of exactly the same four model-selected fields."""
     first = text.strip().splitlines()

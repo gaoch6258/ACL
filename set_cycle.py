@@ -3,6 +3,8 @@
 import json, random, math
 from collections import Counter
 from rsi.policy.policy import Gen
+from rsi.core.types import Choice
+from set_env import parse_trip_code
 from rsi.policy.learner import TrainSample
 from rsi.envs.base import last_tag, last_boxed_int
 import ina_core as core
@@ -135,6 +137,9 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory):
             recs.append(b)
         for attempt in range(12):
             short_trip = e.name == "trip" and attempt >= (3 if window else 1)
+            coded = short_trip and not window and attempt >= 3
+            choice = Choice(tuple("234567"), 6) if coded else None
+            allowed = policy.allowed(choice) if coded else None
             # On repeated malformed sets, request one missing line per draw.
             # The fixed family is context only. All problem data remains sampled.
             prefill = (
@@ -149,6 +154,8 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory):
                 if attempt >= 2 or short_trip
                 else ""
             )
+            if coded:
+                prefill = "Trip code: "
             jobs = []
             gens = []
             for b in batches:
@@ -168,6 +175,7 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory):
                     rng,
                     3 if short_trip else attempt,
                     [x["obj"] for x in b["items"]],
+                    coded=coded,
                 )
                 s = policy.render([dict(role="user", content=raw)])
                 if len(policy.encode(s)) > 3100:
@@ -176,7 +184,7 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory):
                             dict(
                                 role="user",
                                 content=prompt(
-                                    e, mode, refs, prior, need, rng, 3 if short_trip else attempt, []
+                                    e, mode, refs, prior, need, rng, 3 if short_trip else attempt, [], coded=coded
                                 ),
                             )
                         ]
@@ -188,7 +196,7 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory):
                 # Extra completions only fill rejected slots, never select by solver performance.
                 jobs.append(b)
                 gens.append(
-                    Gen(s, 1 if not attempt else (4 if attempt < 3 else 8), maxlen)
+                    Gen(s, 1 if not attempt else (4 if attempt < 3 else 8), maxlen, choice=choice)
                 )
             if not jobs:
                 break
@@ -207,9 +215,10 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory):
                     for prefix, line, text in lines:
                         if len(b["items"]) == WIDTH:
                             break
-                        seq = (pid + prefix, line)
+                        seq = (pid + prefix, line, allowed)
                         try:
                             o = (
+                                parse_trip_code(text) if coded else
                                 parse_trip_line(text)
                                 if short_trip
                                 else json.loads(prefill + text)
@@ -346,12 +355,12 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory):
         mu = mean(rewards)
         sd = math.sqrt(sum((z - mu) ** 2 for z in rewards) / (len(rewards) - 1))
         w = 0.25 / (len(rewards) * len((first if b["depth"] == 1 else second)[i]))
-        for k, (p, ids) in enumerate([x["seq"] for x in rows] + reject):
+        for k, (p, ids, token_set) in enumerate([x["seq"] for x in rows] + reject):
             adv = (rewards[k] - mu) / (sd + 1e-4) if sd > 1e-9 else 0.0
             if k < 4:
                 adv += rows[k].get("future", 0.0)
                 rows[k]["adv"] = adv
-            samples[i].append(TrainSample(p, ids, adv, w, None, "problem"))
+            samples[i].append(TrainSample(p, ids, adv, w, token_set, "problem"))
         records.append(
             dict(
                 author=i,

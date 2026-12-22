@@ -21,7 +21,7 @@ CR = [
 ]
 
 
-def prompt(e, mode, refs, prior, n, rng, retry, accepted):
+def prompt(e, mode, refs, prior, n, rng, retry, accepted, *, coded=False):
     b = e.name
     if b == "trip" and retry >= 3:
 
@@ -44,6 +44,15 @@ def prompt(e, mode, refs, prior, n, rng, retry, accepted):
                 + answers
             )
         parts += ["Already used: " + fmt(o) for o in accepted]
+        if coded:
+            parts.append(
+                "For this missing puzzle use three cities. Write six digits from 2 through 7. "
+                "Digit 1 picks the route (2=ABC, 3=ACB, 4=BAC, 5=BCA, 6=CAB, 7=CBA). "
+                "Digits 2,3,4 are days in A,B,C respectively. "
+                "Digit 5 picks required stays (2=A, 3=B, 4=C, 5=AB, 6=AC, 7=BC). "
+                "Digit 6 picks an extra flight (2=none, 3=AB, 4=AC, 5=BA, 6=BC, 7=CA)."
+            )
+            return "\n".join(parts)
         parts.append(
             "Write one line. Choose 3 to 8 cities (the first letters of ABCDEFGH). Write each exactly once in travel order, without spaces. "
             "Write one digit (2 to 7) per city for days in alphabetical city order, then one or two distinct city letters together for required stays. "
