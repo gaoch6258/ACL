@@ -134,7 +134,7 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory):
             batches.append(b)
             recs.append(b)
         for attempt in range(12):
-            short_trip = e.name == "trip" and attempt >= 3
+            short_trip = e.name == "trip" and attempt >= (3 if window else 1)
             # On repeated malformed sets, request one missing line per draw.
             # The fixed family is context only. All problem data remains sampled.
             prefill = (
@@ -146,7 +146,7 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory):
                     "erdos": '{"n":',
                     "crux": '{"input":',
                 }[e.name]
-                if attempt >= 2
+                if attempt >= 2 or short_trip
                 else ""
             )
             jobs = []
@@ -166,7 +166,7 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory):
                     prior,
                     need,
                     rng,
-                    attempt,
+                    3 if short_trip else attempt,
                     [x["obj"] for x in b["items"]],
                 )
                 s = policy.render([dict(role="user", content=raw)])
@@ -176,7 +176,7 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory):
                             dict(
                                 role="user",
                                 content=prompt(
-                                    e, mode, refs, prior, need, rng, attempt, []
+                                    e, mode, refs, prior, need, rng, 3 if short_trip else attempt, []
                                 ),
                             )
                         ]

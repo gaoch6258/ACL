@@ -85,7 +85,7 @@ def check(data, extra):
         p = Fake()
         p.b = b
         for w in (False, True):
-            p.exercise_retry = w
+            p.exercise_retry = w or b == "trip"
             f = initial(e) if w else None
             m = Memory()
             for r in range(1, 8):
@@ -115,6 +115,9 @@ def check(data, extra):
                 )
                 assert all(abs(sum(z.weight for z in a) - 1) < 1e-6 for a in ss)
                 assert all(len(y["items"]) == 4 for y in x["sets"])
+                if not w and b == "trip":
+                    assert all(y["invalid"] == 1 for y in x["sets"])
+                    assert all(i["attempt"] == 1 for y in x["sets"] for i in y["items"])
                 if w:
                     assert all(
                         y["invalid"] == (9 if b == "trip" else 5) for y in x["sets"]
@@ -158,6 +161,8 @@ def verify_run(d):
         ck / (ck / "LATEST").read_text().strip(), map_location="cpu", weights_only=False
     )
     r = z["round"]
+    offset = z["meta"].get("continuation", {}).get("round", 0)
+    assert len(set(z["digests"])) == 3
     w = "window" in z["meta"]["config"]["name"]
     assert z["questions"] == plan(w, r) and len(z["actors"]) == 3 and z["memory"].data
     assert z["version"] == r and r >= 1 and z["stale"] < 8
@@ -179,7 +184,7 @@ def verify_run(d):
         )
     rows = [
         json.loads((d / "rounds" / f"round-{k:06}.json").read_bytes())
-        for k in range(1, r + 1)
+        for k in range(offset + 1, r + 1)
     ]
     assert all(
         any(x["ranks"][0]["updates"][i]["norm"] > 0 for x in rows) for i in range(3)
@@ -202,7 +207,7 @@ def verify_run(d):
         z["questions"],
         sum(x["mixed"] for x in rows),
         len(z["memory"].data),
-        round(3600 * z["questions"] / sum(x["ranks"][0]["sec"] for x in rows)),
+        round(3600 * (z["questions"] - plan(w, offset)) / sum(x["ranks"][0]["sec"] for x in rows)),
     )
 
 

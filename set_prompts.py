@@ -45,8 +45,8 @@ def prompt(e, mode, refs, prior, n, rng, retry, accepted):
             )
         parts += ["Already used: " + fmt(o) for o in accepted]
         parts.append(
-            "Write one line. First, order the cities A B C without spaces. "
-            "Next write three digits from 2 to 7 for days in cities A B C, then one city for a required stay. "
+            "Write one line. Choose 3 to 8 cities (the first letters of ABCDEFGH). Write each exactly once in travel order, without spaces. "
+            "Write one digit (2 to 7) per city for days in alphabetical city order, then one or two distinct city letters together for required stays. "
             "You can add extra two-letter flights. Separate fields with spaces. "
             "Example only (invent your own):\nTrip BCA 324 C AC\n"
             "Give one different trip below. End the line immediately after the puzzle."

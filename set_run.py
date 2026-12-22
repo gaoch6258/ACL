@@ -23,6 +23,7 @@ from rsi.core.config import load
 from rsi.policy.policy import Policy
 from rsi.policy.learner import Learner
 import set_env as tasks
+import set_p0
 from set_cycle import cycle, plan, initial as make_initial
 from set_memory import Memory
 from rsi.eval.holdout import evaluate
@@ -167,6 +168,7 @@ def main():
             f: hashlib.sha256(Path(f).read_bytes()).hexdigest()
             for f in (
                 "set_run.py",
+                "set_p0.py",
                 "set_env.py",
                 "set_memory.py",
                 "set_cycle.py",
@@ -188,6 +190,11 @@ def main():
             Path(cycle.__code__.co_filename).read_bytes()
         ).hexdigest(),
     )
+    parent = set_p0.lineage(meta, bench, scheme)
+    offset = meta.get("continuation", {}).get("round", 0)
+    warm = meta.get("initialization")
+    if not formal:
+        limit += offset
     ck = out / "ckpt"
     latest = ck / "LATEST"
     if comm.is_main:
@@ -202,9 +209,14 @@ def main():
     history = []
     pending = True
     resume = comm.broadcast(latest.read_text().strip() if latest.exists() else None)
-    if resume:
-        state = torch.load(ck / resume, map_location="cpu", weights_only=False)
-        assert state["meta"] == meta and len(state["actors"]) == 3
+    if resume or parent:
+        if resume:
+            state = torch.load(ck / resume, map_location="cpu", weights_only=False)
+            assert state["meta"] == meta
+        else:
+            state = set_p0.restore_trip(parent, meta, out)
+            atomic(out / "evals.jsonl", "".join(json.dumps(x) + "\n" for x in state["evals"]))
+        assert len(state["actors"]) == 3
         r, q, history, pending = map(
             state.get, ["round", "questions", "evals", "pending"]
         )
@@ -231,6 +243,8 @@ def main():
         saved_digests = state["digests"]
         del state
     else:
+        if warm:
+            expected_digest = set_p0.initialize(group, names, warm["sha256"])
         random.seed(17 + comm.rank)
         np.random.seed(17 + comm.rank)
         torch.manual_seed(17 + comm.rank)
@@ -245,12 +259,14 @@ def main():
 
     def check():
         dig = fingerprint()
-        assert len(set(dig)) == 3 and all(z == dig for z in comm.all_gather(dig))
+        assert len(set(dig)) == (1 if warm and r == 0 else 3) and all(z == dig for z in comm.all_gather(dig))
         return dig
 
     initial = check()
-    if resume:
+    if resume or parent:
         assert initial == saved_digests
+    elif warm:
+        assert initial == [expected_digest] * 3
     router.publish(r)
     print(
         "INA_READY",
@@ -258,7 +274,7 @@ def main():
         r,
         q,
         router.counts(),
-        bool(resume),
+        bool(resume or parent),
         [x[:10] for x in initial],
         flush=True,
     )
@@ -442,7 +458,7 @@ def main():
             or r % cfg.run.save_every == 0
             or halted
             or r == limit
-            or (formal and r <= 6)
+            or (formal and r <= offset + 6)
         ):
             save()
         if pending:
