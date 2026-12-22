@@ -1,3 +1,5 @@
+import ina_tasks as tasks
+
 """One version-locked A->B->C, B->C->A, C->A->B round. No gradient crosses an agent boundary."""
 
 import ast, hashlib, json, random, math
@@ -120,7 +122,7 @@ def make(env, text, mode):
 
 def correct(env, p, text, diagnostics=None):
     try:
-        if p["mode"] == "code_o":
+        if p["mode"] in ("code_o", "omega6", "knights"):
             return bool(env.grade(p["task"], text).correct)
         obj = p["obj"]
         if p["mode"] == "code_i":
@@ -210,7 +212,8 @@ def credit(parents, children):
 def cycle(policy, env, comm, round_no, select, remaining=30000):
     if remaining < 60 or remaining % 60:
         raise ValueError("requires complete 60-group rounds")
-    mode = MODES[(round_no - 1) % 3]
+    modes = tasks.modes(env)
+    mode = modes[(round_no - 1) % len(modes)]
     assert comm.world in (1, 2)
     r = comm.rank
     samples = [[] for _ in range(3)]
@@ -271,7 +274,16 @@ def cycle(policy, env, comm, round_no, select, remaining=30000):
             )
             weight = (0.25 if is_parent else 0.25 / 4) / (4 + fail[key])
             samples[i].append(
-                TrainSample(policy.encode(prompt), ids, adv, weight, None, "problem")
+                TrainSample(
+                    policy.encode(prompt),
+                    ids,
+                    adv,
+                    weight,
+                    policy.allowed(tasks.proposal_root(env, mode, round_no).choice)
+                    if mode == "polygon"
+                    else None,
+                    "problem",
+                )
             )
     bad = sum(fail.values())
     allq = [*ps.values(), *cs.values()]
@@ -316,6 +328,9 @@ def sampler(
     window=False,
 ):
     r = comm.rank
+    new = env.name != "crux"
+    root = tasks.proposal_root(env, mode, round_no) if new else None
+    choice = root.choice if root else None
 
     def generate(reqs):
         if not reqs:
@@ -336,34 +351,46 @@ def sampler(
                 missing = [s for s in slots if s not in chosen]
                 if not missing:
                     continue
-                hint = (
-                    " Invent a NEW input. Never copy the previous input or the examples. Change multiple values, not just the operations."
-                    " Each operation receives the output of the previous one. A list of integers starts at L. "
-                    "After a number-producing step like sum, stop or use only I operations. "
-                    "Use exact lower-case operation names without arguments, symbols or type labels. "
-                    'Examples of legal JSON: {"input":[6,2,7,4],"ops":["reverse"]} or '
-                    '{"input":[5,1,8,2],"ops":["sort","stride","sum"]}. '
-                    "Vary the length, order and contents. Return ONLY one JSON object."
-                )
-                if mode == "code_f":
-                    hint += " Prefer one easy-to-identify operation at first. Avoid constant outputs."
-                if attempt:
-                    rng = random.Random(
-                        f"ina-format/{round_no}/{r}/{a}/{key}/{attempt}"
+                if new:
+                    prompt = render(
+                        policy,
+                        tasks.propose(env, root, mode, p, round_no, a, key, attempt),
                     )
-                    hint += f" For variety, try including {rng.randint(-49, 49)} and {rng.randint(-49, 49)} in a new list of {rng.randint(4, 9)} integers. Choose the other values yourself."
-                if attempt >= 2:
-                    hint += ' Reply in precisely this format with fresh numbers and your chosen operation: {"input":[4,8,1,3],"ops":["sort"]}'
-                prompt = render(
-                    policy, instruction(env, mode, p, retry=attempt >= 2) + hint
-                )
+                else:
+                    hint = (
+                        " Invent a NEW input. Never copy the previous input or the examples. Change multiple values, not just the operations."
+                        " Each operation receives the output of the previous one. A list of integers starts at L. "
+                        "After a number-producing step like sum, stop or use only I operations. "
+                        "Use exact lower-case operation names without arguments, symbols or type labels. "
+                        'Examples of legal JSON: {"input":[6,2,7,4],"ops":["reverse"]} or '
+                        '{"input":[5,1,8,2],"ops":["sort","stride","sum"]}. '
+                        "Vary the length, order and contents. Return ONLY one JSON object."
+                    )
+                    if mode == "code_f":
+                        hint += " Prefer one easy-to-identify operation at first. Avoid constant outputs."
+                    if attempt:
+                        rng = random.Random(
+                            f"ina-format/{round_no}/{r}/{a}/{key}/{attempt}"
+                        )
+                        hint += f" For variety, try including {rng.randint(-49, 49)} and {rng.randint(-49, 49)} in a new list of {rng.randint(4, 9)} integers. Choose the other values yourself."
+                    if attempt >= 2:
+                        hint += ' Reply in precisely this format with fresh numbers and your chosen operation: {"input":[4,8,1,3],"ops":["sort"]}'
+                    prompt = render(
+                        policy, instruction(env, mode, p, retry=attempt >= 2) + hint
+                    )
                 todo.append((key, missing, prompt))
                 reqs.append(
                     Gen(
                         prompt,
-                        len(missing) if window or not attempt else max(len(missing), 3),
-                        192,
-                        None,
+                        (
+                            max(4, len(missing))
+                            if new and attempt
+                            else len(missing)
+                            if window or not attempt
+                            else max(len(missing), 3)
+                        ),
+                        choice.length if choice else 192,
+                        choice,
                         0.8,
                     )
                 )
@@ -376,7 +403,11 @@ def sampler(
                     if not ids:
                         raise RuntimeError("empty proposal tokens")
                     try:
-                        t = make(env, text, mode)
+                        t = (
+                            tasks.parse(env, text, mode, round_no)
+                            if new
+                            else make(env, text, mode)
+                        )
                         if require_induction:
                             trials(env, t["obj"], t["task"])
                         if t["key"] in done[key]:
@@ -409,7 +440,16 @@ def sampler(
     def solve(a, problems):
         select(a)
         items = list(problems.items())
-        reqs = [Gen(render(policy, t["prompt"]), 8, 512, None, 0.8) for _, t in items]
+        reqs = [
+            Gen(
+                policy.render(t["prompt"]) if new else render(policy, t["prompt"]),
+                8,
+                env.solver_max_tokens,
+                None,
+                0.8,
+            )
+            for _, t in items
+        ]
         for (slot, t), gen, batch in zip(items, reqs, generate(reqs), strict=True):
             assert len(batch) == 8 and (
                 t["author"] == (a - 1) % 3 or (window and t["author"] is None)
@@ -426,6 +466,10 @@ def sampler(
                     if text.strip()
                     else ""
                 )[:120]
+                if env.name == "omega6":
+                    value = tasks.last_boxed_int(text)
+                    if value is not None:
+                        ans = str(value)
                 ans = ans.replace("<", "[").replace(">", "]")
                 exp[(ans, v)] += 1
                 samples[a].append(

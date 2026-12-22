@@ -22,7 +22,7 @@ from rsi.core.comm import Comm
 from rsi.core.config import load
 from rsi.policy.policy import Policy
 from rsi.policy.learner import Learner
-from rsi.envs.ina_crux import FreeCrux
+import ina_tasks as tasks
 from rsi.eval.holdout import evaluate
 
 names = ["default", "agentB", "agentC"]
@@ -115,6 +115,8 @@ def main():
     limit = int(limit)
     out = Path(path)
     assert stage in ("formal", "trial")
+    bench = os.getenv("INA_BENCH", "crux")
+    assert bench in tasks.SIZES
     scheme = os.getenv("INA_SCHEME", "independent")
     assert scheme in ("independent", "window")
     window = scheme == "window"
@@ -122,7 +124,7 @@ def main():
     if window:
         from window_core import cycle, PLAN, BUDGET as budget, initial
 
-        frontier = initial()
+        frontier = tasks.seed(bench)
     else:
         from ina_core import cycle
 
@@ -137,9 +139,9 @@ def main():
     formal = stage == "formal"
     assert (formal and not limit) or (not formal and limit > 0)
     cfg = load(
-        "configs/mt_o1_crux.yaml",
+        f"configs/mt_o1_{bench}.yaml",
         [
-            "name=ina-crux-" + scheme + "-" + stage,
+            "name=ina-" + bench + "-" + scheme + "-" + stage,
             "policy.model=" + str(Path(os.environ["INA_MODEL"]).resolve()),
             "solve.probes=[]",
             "policy.updates_per_round=1",
@@ -159,12 +161,20 @@ def main():
     )
     pc = cfg.policy
     assert pc.role_balance and (pc.lora_rank, pc.lora_alpha) == (16, 32)
-    env = FreeCrux("grammar", cfg.env.data_dir)
-    assert type(env).__name__ == "FreeCrux" and len(env.holdout("test")) == 800
+    env = tasks.create(bench, cfg.env.data_dir)
+    sizes = tasks.SIZES[bench]
+    assert all(len(env.holdout(k)) == n for k, n in sizes.items())
     meta = dict(
         sources={
             f: hashlib.sha256(Path(f).read_bytes()).hexdigest()
-            for f in ("ina_run.py", "ina_core.py", "rsi/envs/ina_crux.py")
+            for f in (
+                "ina_run.py",
+                "ina_core.py",
+                "ina_tasks.py",
+                "rsi/envs/ina_crux.py",
+                "rsi/envs/ina_knights.py",
+                "rsi/envs/omega.py",
+            )
         },
         config=cfg.to_dict(),
         seeds=[17, 18, 19],
@@ -297,14 +307,19 @@ def main():
                 env,
                 policy,
                 comm,
-                ["test"],
+                list(sizes),
                 env.solver_max_tokens,
                 dest,
                 r,
                 q,
                 limit=cfg.run.eval_limit,
-            )["test"]
-            assert scores[label]["total"] == (cfg.run.eval_limit or 800)
+            )
+            assert all(
+                scores[label][k]["total"] == (cfg.run.eval_limit or n)
+                for k, n in sizes.items()
+            )
+            if "test" in sizes:
+                scores[label] = scores[label]["test"]
             policy.backend.calls = before[i]
         assert router.counts() == before
         if not r:
@@ -313,7 +328,14 @@ def main():
             round=r,
             questions=q,
             agents=scores,
-            mean_accuracy=sum(x["correct"] / x["total"] for x in scores.values()) / 3,
+            mean_accuracy=(
+                sum(x["correct"] / x["total"] for x in scores.values()) / 3
+                if "test" in sizes
+                else {
+                    k: sum(x[k]["correct"] / x[k]["total"] for x in scores.values()) / 3
+                    for k in sizes
+                }
+            ),
         )
         history.append(row)
         if comm.is_main:

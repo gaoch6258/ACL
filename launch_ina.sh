@@ -18,7 +18,12 @@ esac
 mkdir -p "$3/$stage"
 out=$(realpath "$3/$stage")
 cd "$(dirname "$0")"
-test -f data/crux/test.jsonl
+export INA_BENCH="${INA_BENCH:-crux}"
+case "$INA_BENCH" in
+    omega6) test -f data/omega/test_in.jsonl ;;
+    knights|crux) test -f "data/$INA_BENCH/test.jsonl" ;;
+    *) exit 2 ;;
+esac
 test -f "$INA_MODEL/config.json"
 test ! -e "$out/DONE"
 exec 9>"$out/ina.lock"

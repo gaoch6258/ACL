@@ -1,3 +1,5 @@
+import ina_tasks as tasks
+
 """Scheme A. Each window consumes a frontier descended from one seed."""
 
 import random
@@ -49,7 +51,8 @@ def cycle(policy, env, comm, round_no, select, remaining, frontier):
     after, width = PLAN[round_no]
     assert remaining == BUDGET - consumed and n == len(frontier)
     assert len({r["id"] for r in frontier}) == n
-    mode, following = MODES[(round_no - 1) % 3], MODES[round_no % 3]
+    modes = tasks.modes(env)
+    mode, following = modes[(round_no - 1) % len(modes)], modes[round_no % len(modes)]
     slots = range(n)
     samples = [[] for _ in AGENTS]
     actions = [[] for _ in AGENTS]
@@ -92,7 +95,11 @@ def cycle(policy, env, comm, round_no, select, remaining, frontier):
     # All three see exactly the same x, with independent attempts and no access to peers' answers.
     for i in AGENTS:
         for j in slots:
-            t = make(env, compact(frontier[j]["obj"]), mode)
+            t = (
+                make(env, compact(frontier[j]["obj"]), mode)
+                if env.name == "crux"
+                else tasks.problem(env, frontier[j]["obj"])
+            )
             t.update(id=frontier[j]["id"], author=None)
             roots[i, j] = t
         expand(i, 1, [roots[i, j] for j in slots], first)
@@ -121,7 +128,9 @@ def cycle(policy, env, comm, round_no, select, remaining, frontier):
                         ids,
                         adv,
                         0.25 / len(batch),
-                        None,
+                        policy.allowed(tasks.proposal_root(env, mode, round_no).choice)
+                        if mode == "polygon"
+                        else None,
                         "problem",
                     )
                 )
