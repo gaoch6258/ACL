@@ -49,7 +49,7 @@ class VLLMBackend(Backend):
         if prefix_caching is None:
             import torch
             prefix_caching = torch.cuda.get_device_capability()[0] >= 8
-        self.llm = LLM(model=model, dtype=dtype, enable_lora=True, max_lora_rank=lora_rank, max_loras=1,
+        self.llm = LLM(model=model, dtype=dtype, enable_lora=True, max_lora_rank=lora_rank, max_loras=int(os.getenv("RSI_MAX_LORAS","1")),
                        gpu_memory_utilization=gpu_memory_utilization, max_model_len=max_model_len,
                        enforce_eager=enforce_eager, enable_sleep_mode=sleep_mode, seed=seed,
                        enable_prefix_caching=prefix_caching)

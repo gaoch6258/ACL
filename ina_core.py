@@ -165,8 +165,15 @@ def correct(env, p, text, diagnostics=None):
         return False
 
 
-def instruction(env, mode, parent=None):
+def instruction(env, mode, parent=None, retry=False):
     prefix = env.root(random.Random(17)).instruction
+    if retry:
+        prefix = (
+            "Create one varied exercise using a list of integers. Use one or two operations. "
+            "List to list: reverse, sort, unique, even, stride, rotate, prefix, diff, addindex. "
+            "List to number: sum, len, max, nunique. Only use these last. "
+            "Use exact lowercase names. Do not include the computed answer."
+        )
     if parent is not None:
         prefix += "\nYou attempted this problem (JSON specification): " + compact(
             parent["obj"]
@@ -210,127 +217,10 @@ def cycle(policy, env, comm, round_no, select, remaining=30000):
     actions = [[] for _ in range(3)]
     errors = Counter()
 
-    def generate(reqs):
-        if not reqs:
-            return []
-        if any(len(policy.encode(g.prompt)) + g.max_tokens > 4096 for g in reqs):
-            raise ValueError("context")
-        return policy.generate(reqs)
-
-    def produce(a, groups):
-        # Uniqueness within a sibling group. Invalid attempts receive zero format and utility, and train too.
-        select(a)
-        chosen = {}
-        done = {key: set() for key in groups}
-        for attempt in range(24):
-            todo = []
-            reqs = []
-            for key, (p, slots) in groups.items():
-                missing = [s for s in slots if s not in chosen]
-                if not missing:
-                    continue
-                hint = (
-                    " Invent a NEW input. Never copy the previous input or the examples. Change multiple values, not just the operations."
-                    " Vary the length, order and contents. Prefer an original list of distinct small integers and simple compatible operations."
-                    " Output ONLY the new JSON puzzle, no answers."
-                )
-                if mode == "code_f":
-                    hint += " Prefer one easy-to-identify operation at first. Avoid constant outputs."
-                if attempt:
-                    rng = random.Random(
-                        f"ina-format/{round_no}/{r}/{a}/{key}/{attempt}"
-                    )
-                    hint += f" For variety, try including {rng.randint(-49, 49)} and {rng.randint(-49, 49)} in a new list of {rng.randint(4, 9)} integers. Choose the other values yourself."
-                prompt = render(policy, instruction(env, mode, p) + hint)
-                todo.append((key, missing, prompt))
-                reqs.append(
-                    Gen(
-                        prompt,
-                        len(missing) if not attempt else max(len(missing), 3),
-                        192,
-                        None,
-                        0.8,
-                    )
-                )
-            if not reqs:
-                break
-            for (key, missing, prompt), batch in zip(todo, generate(reqs), strict=True):
-                for ids, text, trunc in batch:
-                    if not missing:
-                        break
-                    if not ids:
-                        raise RuntimeError("empty proposal tokens")
-                    try:
-                        t = make(env, text, mode)
-                        if t["key"] in done[key]:
-                            raise ValueError("duplicate")
-                    except (
-                        TypeError,
-                        ValueError,
-                        IndexError,
-                        KeyError,
-                        RecursionError,
-                        OverflowError,
-                    ) as exc:
-                        reason = (
-                            str(exc)
-                            if isinstance(exc, ValueError)
-                            else type(exc).__name__
-                        )
-                        errors[reason[:50]] += 1
-                        actions[a].append((key, None, prompt, ids))
-                        continue
-                    slot = missing.pop(0)
-                    done[key].add(t["key"])
-                    t["author"] = a
-                    chosen[slot] = t
-                    actions[a].append((key, slot, prompt, ids))
-        if len(chosen) != sum(len(v[1]) for v in groups.values()):
-            raise RuntimeError(f"proposal exhaustion {mode} {a} {errors}")
-        return chosen
-
     diagnostics = Counter()
-
-    def solve(a, problems):
-        select(a)
-        items = list(problems.items())
-        reqs = [Gen(render(policy, t["prompt"]), 8, 512, None, 0.8) for _, t in items]
-        for (slot, t), gen, batch in zip(items, reqs, generate(reqs), strict=True):
-            assert len(batch) == 8 and t["author"] == (a - 1) % 3
-            rewards = [int(correct(env, t, text, diagnostics)) for _, text, _ in batch]
-            avg = mean(rewards)
-            sd = math.sqrt(sum((v - avg) ** 2 for v in rewards) / 7)
-            exp = Counter()
-            for (ids, text, _), v in zip(batch, rewards):
-                if not ids:
-                    raise RuntimeError("empty answer tokens")
-                ans = (
-                    last_tag(text) or text.strip().splitlines()[-1]
-                    if text.strip()
-                    else ""
-                )[:120]
-                ans = ans.replace("<", "[").replace(">", "]")
-                exp[(ans, v)] += 1
-                samples[a].append(
-                    TrainSample(
-                        policy.encode(gen.prompt),
-                        ids,
-                        (v - avg) / (sd + 1e-4),
-                        0.5 / 160,
-                        None,
-                        "answer",
-                    )
-                )
-            t.update(
-                hits=sum(rewards),
-                solver=a,
-                q=quality(sum(rewards)),
-                experience=[
-                    [s, "correct" if v else "wrong", count]
-                    for (s, v), count in exp.items()
-                ],
-            )
-
+    produce, solve = sampler(
+        policy, env, comm, round_no, select, mode, samples, actions, errors, diagnostics
+    )
     # Both ranks keep a stable subset of parent IDs all the way through grandchildren.
     local = list(range(r, 4, comm.world))
     parents = {}
@@ -409,3 +299,153 @@ def cycle(policy, env, comm, round_no, select, remaining=30000):
         reasons=dict(sum((Counter(z[3]) for z in parts), Counter())),
     )
     return samples, summary
+
+
+def sampler(
+    policy,
+    env,
+    comm,
+    round_no,
+    select,
+    mode,
+    samples,
+    actions,
+    errors,
+    diagnostics,
+    answers_per_agent=160,
+    window=False,
+):
+    r = comm.rank
+
+    def generate(reqs):
+        if not reqs:
+            return []
+        if any(len(policy.encode(g.prompt)) + g.max_tokens > 4096 for g in reqs):
+            raise ValueError("context")
+        return policy.generate(reqs)
+
+    def produce(a, groups, require_induction=False):
+        # Uniqueness within a sibling group. Invalid attempts receive zero format and utility, and train too.
+        select(a)
+        chosen = {}
+        done = {key: set() for key in groups}
+        for attempt in range(24):
+            todo = []
+            reqs = []
+            for key, (p, slots) in groups.items():
+                missing = [s for s in slots if s not in chosen]
+                if not missing:
+                    continue
+                hint = (
+                    " Invent a NEW input. Never copy the previous input or the examples. Change multiple values, not just the operations."
+                    " Each operation receives the output of the previous one. A list of integers starts at L. "
+                    "After a number-producing step like sum, stop or use only I operations. "
+                    "Use exact lower-case operation names without arguments, symbols or type labels. "
+                    'Examples of legal JSON: {"input":[6,2,7,4],"ops":["reverse"]} or '
+                    '{"input":[5,1,8,2],"ops":["sort","stride","sum"]}. '
+                    "Vary the length, order and contents. Return ONLY one JSON object."
+                )
+                if mode == "code_f":
+                    hint += " Prefer one easy-to-identify operation at first. Avoid constant outputs."
+                if attempt:
+                    rng = random.Random(
+                        f"ina-format/{round_no}/{r}/{a}/{key}/{attempt}"
+                    )
+                    hint += f" For variety, try including {rng.randint(-49, 49)} and {rng.randint(-49, 49)} in a new list of {rng.randint(4, 9)} integers. Choose the other values yourself."
+                if attempt >= 2:
+                    hint += ' Reply in precisely this format with fresh numbers and your chosen operation: {"input":[4,8,1,3],"ops":["sort"]}'
+                prompt = render(
+                    policy, instruction(env, mode, p, retry=attempt >= 2) + hint
+                )
+                todo.append((key, missing, prompt))
+                reqs.append(
+                    Gen(
+                        prompt,
+                        len(missing) if window or not attempt else max(len(missing), 3),
+                        192,
+                        None,
+                        0.8,
+                    )
+                )
+            if not reqs:
+                break
+            for (key, missing, prompt), batch in zip(todo, generate(reqs), strict=True):
+                for ids, text, trunc in batch:
+                    if not missing:
+                        break
+                    if not ids:
+                        raise RuntimeError("empty proposal tokens")
+                    try:
+                        t = make(env, text, mode)
+                        if require_induction:
+                            trials(env, t["obj"], t["task"])
+                        if t["key"] in done[key]:
+                            raise ValueError("duplicate")
+                    except (
+                        TypeError,
+                        ValueError,
+                        IndexError,
+                        KeyError,
+                        RecursionError,
+                        OverflowError,
+                    ) as exc:
+                        reason = (
+                            str(exc)
+                            if isinstance(exc, ValueError)
+                            else type(exc).__name__
+                        )
+                        errors[reason[:50]] += 1
+                        actions[a].append((key, None, prompt, ids))
+                        continue
+                    slot = missing.pop(0)
+                    done[key].add(t["key"])
+                    t["author"] = a
+                    chosen[slot] = t
+                    actions[a].append((key, slot, prompt, ids))
+        if len(chosen) != sum(len(v[1]) for v in groups.values()):
+            raise RuntimeError(f"proposal exhaustion {mode} {a} {errors}")
+        return chosen
+
+    def solve(a, problems):
+        select(a)
+        items = list(problems.items())
+        reqs = [Gen(render(policy, t["prompt"]), 8, 512, None, 0.8) for _, t in items]
+        for (slot, t), gen, batch in zip(items, reqs, generate(reqs), strict=True):
+            assert len(batch) == 8 and (
+                t["author"] == (a - 1) % 3 or (window and t["author"] is None)
+            )
+            rewards = [int(correct(env, t, text, diagnostics)) for _, text, _ in batch]
+            avg = mean(rewards)
+            sd = math.sqrt(sum((v - avg) ** 2 for v in rewards) / 7)
+            exp = Counter()
+            for (ids, text, _), v in zip(batch, rewards):
+                if not ids:
+                    raise RuntimeError("empty answer tokens")
+                ans = (
+                    last_tag(text) or text.strip().splitlines()[-1]
+                    if text.strip()
+                    else ""
+                )[:120]
+                ans = ans.replace("<", "[").replace(">", "]")
+                exp[(ans, v)] += 1
+                samples[a].append(
+                    TrainSample(
+                        policy.encode(gen.prompt),
+                        ids,
+                        (v - avg) / (sd + 1e-4),
+                        0.5 / answers_per_agent,
+                        None,
+                        "answer",
+                    )
+                )
+            t.update(
+                hits=sum(rewards),
+                solver=a,
+                q=quality(sum(rewards)),
+                experience=[
+                    [s, "correct" if v else "wrong", count]
+                    for (s, v), count in exp.items()
+                ],
+            )
+
+    return produce, solve

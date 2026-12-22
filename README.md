@@ -1,3 +1,5 @@
+# [方案 A · 共同祖先与交叉改题](WINDOW.md)
+
 # [Inspire the Next Agent · CRUX 单卡训练与方案](INA.md)
 
 # Direct self-training

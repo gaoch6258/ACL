@@ -115,7 +115,18 @@ def main():
     limit = int(limit)
     out = Path(path)
     assert stage in ("formal", "trial")
-    from ina_core import cycle
+    scheme = os.getenv("INA_SCHEME", "independent")
+    assert scheme in ("independent", "window")
+    window = scheme == "window"
+    frontier = None
+    if window:
+        from window_core import cycle, PLAN, BUDGET as budget, initial
+
+        frontier = initial()
+    else:
+        from ina_core import cycle
+
+        budget = 30000
 
     comm = Comm()
     assert comm.world == 1 and torch.cuda.device_count() == 1
@@ -128,7 +139,7 @@ def main():
     cfg = load(
         "configs/mt_o1_crux.yaml",
         [
-            "name=ina-crux-" + stage,
+            "name=ina-crux-" + scheme + "-" + stage,
             "policy.model=" + str(Path(os.environ["INA_MODEL"]).resolve()),
             "solve.probes=[]",
             "policy.updates_per_round=1",
@@ -139,7 +150,7 @@ def main():
             "policy.prefix_caching=true",
             "policy.gradient_checkpointing=false",
             "policy.lr=0.00001",
-            "run.question_budget=30000",
+            f"run.question_budget={budget}",
             "run.seed=17",
             "run.eval_every_questions=1024",
             "run.save_every=" + ("12" if formal else "2"),
@@ -153,7 +164,7 @@ def main():
     meta = dict(
         sources={
             f: hashlib.sha256(Path(f).read_bytes()).hexdigest()
-            for f in ("ina_run.py", "rsi/envs/ina_crux.py")
+            for f in ("ina_run.py", "ina_core.py", "rsi/envs/ina_crux.py")
         },
         config=cfg.to_dict(),
         seeds=[17, 18, 19],
@@ -182,7 +193,12 @@ def main():
         r, q, history, pending = map(
             state.get, ["round", "questions", "evals", "pending"]
         )
-        assert r == state["version"] and r * 60 == q
+        assert r == state["version"]
+        if window:
+            frontier = state["frontier"]
+            assert (q, len(frontier)) == PLAN[r]
+        else:
+            assert r * 60 == q
         for b, z in zip(group, state["actors"], strict=True):
             assert z["adapter"].keys() == b.params.keys()
             b.load_state(z["adapter"], z["optimizer"])
@@ -249,6 +265,7 @@ def main():
                 dict(
                     meta=meta,
                     actors=data,
+                    frontier=frontier,
                     rng=rng,
                     round=r,
                     questions=q,
@@ -307,17 +324,22 @@ def main():
 
     if pending:
         assess()
-    while q < 30000 and (not limit or r < limit):
+    while q < budget and (not limit or r < limit):
         if any(comm.all_gather(stopping)):
             save()
             break
         tic = time.monotonic()
-        samples, stats = cycle(policy, env, comm, r + 1, router.select, 30000 - q)
+        args = (policy, env, comm, r + 1, router.select, budget - q)
+        if window:
+            samples, stats = cycle(*args, frontier)
+            frontier = stats["next_frontier"]
+        else:
+            samples, stats = cycle(*args)
         n = stats["unique"]
         assert (
             len(samples) == 3
-            and n == 60
-            and n <= 30000 - q
+            and n == (PLAN[r + 1][0] - q if window else 60)
+            and n <= budget - q
             and stats["solver_samples"] == 8 * n
         )
         assert all(x == n for x in comm.all_gather(n))
@@ -371,7 +393,7 @@ def main():
             )
         pending = (
             old // 1024 != q // 1024
-            or q == 30000
+            or q == budget
             or (not formal and r == limit and r >= 6)
         )
         halted = any(comm.all_gather(stopping))
@@ -383,7 +405,7 @@ def main():
             break
     comm.barrier()
     policy.close()
-    if q == 30000 and comm.is_main:
+    if q == budget and comm.is_main:
         atomic(out / "DONE", dict(round=r, questions=q))
     print("INA_EXIT", comm.rank, r, q, flush=True)
     comm.barrier()
