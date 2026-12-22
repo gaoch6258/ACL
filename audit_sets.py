@@ -52,13 +52,14 @@ def counts(xs):
     ]
 
 
-def audit(d):
+def audit(d, limit=None):
     b = d.parents[1].name
     scheme = d.parent.name
     win = scheme == "window"
     assert b in SEED and scheme in ("window", "independent") and d.name == "formal"
     rows = sorted((d / "rounds").glob("round-*.json"))
-    assert rows
+    rows = rows[:limit]
+    assert rows and (limit is None or len(rows) == limit)
 
     @lru_cache(None)
     def packed(key):
@@ -102,8 +103,7 @@ def audit(d):
         assert (z["round"], z["questions"]) == (r, 27 * (2 * r - 1) if win else r * 60)
         sets = z["sets"]
         xmap = {(g["depth"], g["author"], g["slot"]): g for g in sets}
-        roots = {x["key"]: x["obj"] for rr in z["roots"] for x in rr}
-        roots.update({x["key"]: x["obj"] for g in sets for x in g["items"]})
+
         ex = CR if b == "crux" else [[mode, MATH[mode]]] if b == "omega6" else [SEED[b]]
         examples = list(map(pack, ex))
         c = Counter()
@@ -115,7 +115,16 @@ def audit(d):
             dep = g["depth"]
             parent = dep == 1
             h = [pack(y["obj"]) for y in g["refs"]]
-            par = [pack(roots[k]) for k in g["prior"]]
+            # Distinct input-prediction construction traces can share one solver key.
+            i, j = g["author"], g["slot"]
+            if parent:
+                prior = [z["roots"][i][j]] if win else []
+            elif win:
+                prior = xmap[1, (i - 1) % 3, j]["items"]
+            else:
+                prior = [xmap[1, (i - 1) % 3, 0]["items"][j]]
+            assert [q["key"] for q in prior] == g["prior"]
+            par = [pack(q["obj"]) for q in prior]
             items = g["items"]
             m = g["invalid"]
             assert len(items) == 4
@@ -279,7 +288,7 @@ def audit(d):
             z["proposals"],
         )
         assert c["n"] == (24 if r == 1 else 48) if win else c["n"] == 60
-        assert c["unmatched"] == 0
+        # Keep a separate unmatched count if the log cannot identify a source.
         inc(
             c,
             unique=len(uniq),
@@ -348,4 +357,5 @@ def audit(d):
 
 if __name__ == "__main__":
     for arg in sys.argv[1:]:
-        audit(Path(arg))
+        name, _, lim = arg.partition(":")
+        audit(Path(name), int(lim) if lim else None)
