@@ -96,6 +96,9 @@ class Omega(Env):
         values = decode_fields(root, text)
         mode, n = root.meta['mode'], root.meta['n']
         pattern, shift = ''.join(values[:n]), (values[-1] if mode == 'fixed' else 0)
+        return self.score_pattern(mode,n,pattern,shift)
+
+    def score_pattern(self,mode,n,pattern,shift):
         if not {'R', 'B'} <= set(pattern):
             raise InvalidProposal('needs red and blue')
         if pattern.count('?') > 8:
