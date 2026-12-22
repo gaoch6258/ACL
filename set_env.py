@@ -65,10 +65,23 @@ def mode_at(e, r):
 
 def parse_trip_line(text):
     """Short spelling of exactly the same four model-selected fields."""
-    fields = text.strip().split()
-    if len(fields) < 3 or not re.fullmatch("[2-7]{3,8}", fields[1]):
-        raise ValueError("compact trip fields")
-    return [fields[0], list(map(int, fields[1])), fields[2], fields[3:]]
+    first = text.strip().splitlines()
+    check(bool(first), "empty trip line")
+    line = re.sub(r"^(?:itinerary|trip)\s*:?\s*", "", first[0], flags=re.I)
+    line = re.sub(r"[\[\]\"'(),;|:]", " ", line.upper().strip(".` "))
+    fields = line.split()
+    check(len(fields) >= 3, "trip field count")
+    route = fields.pop(0)
+    check(3 <= len(route) <= 8, "trip route length")
+    digits = ""
+    while fields and fields[0].isdigit():
+        digits += fields.pop(0)
+    check(
+        len(digits) == len(route) and all(c in "234567" for c in digits),
+        "trip duration digits",
+    )
+    check(bool(fields), "trip missing anchor")
+    return [route, list(map(int, digits)), fields[0], fields[1:]]
 
 
 def trip(e, o):

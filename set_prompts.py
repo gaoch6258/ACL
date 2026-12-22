@@ -23,6 +23,35 @@ CR = [
 
 def prompt(e, mode, refs, prior, n, rng, retry, accepted):
     b = e.name
+    if b == "trip" and retry >= 3:
+
+        def fmt(o):
+            return " ".join([o[0], "".join(map(str, o[1])), o[2], *o[3]])
+
+        parts = [GOAL, "Create ONE new trip puzzle for the next student."]
+        parts += [
+            f"Earlier trip with {v['hits']}/8 correct: " + fmt(v["obj"]) for v in refs
+        ]
+        for v in prior:
+            answers = "; ".join(
+                f"{a[:25]} ({'right' if ok else 'wrong'}, {cnt})"
+                for a, ok, cnt in v["experience"][:3]
+            )
+            parts.append(
+                f"Improve this trip after scoring {v['hits']}/8: "
+                + fmt(v["obj"])
+                + ". Attempts: "
+                + answers
+            )
+        parts += ["Already used: " + fmt(o) for o in accepted]
+        parts.append(
+            "Write one line. First, order the cities A B C without spaces. "
+            "Next write three digits from 2 to 7 for days in cities A B C, then one city for a required stay. "
+            "You can add extra two-letter flights. Separate fields with spaces. "
+            "Example only (invent your own):\nTrip BCA 324 C AC\n"
+            "Give one different trip below. End the line immediately after the puzzle."
+        )
+        return "\n".join(parts)
     if b == "crux":
         examples = rng.sample(CR, 4)
         spec = (
@@ -99,16 +128,6 @@ def prompt(e, mode, refs, prior, n, rng, retry, accepted):
             parts.append(
                 "Use new example strings containing words and digits and one GetToken or GetAll operation."
             )
-    if b == "trip" and retry >= 3:
-        parts.append(
-            "Instead of JSON, give ONE itinerary in compact notation. "
-            "Write route, durations, anchor letters, and optional extra flight pairs separated by spaces. "
-            "Use a permutation of ABC, one digit per city in ABC order (2 through 7), "
-            "one anchor letter or two distinct ones, then zero or more two-letter flights. "
-            "The syntax example above reads BCA 324 C AC. Change the visit order and durations. "
-            "One line only, no punctuation or explanations."
-        )
-        return "\n".join(parts)
     if retry >= 2:
         example = [mode, MATH[mode]] if b == "omega6" else SEED[b]
         parts.append(

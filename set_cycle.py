@@ -142,7 +142,7 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory):
                     "omega6": '["' + mode + '",',
                     "knights": '[["',
                     "fill": '["',
-                    "trip": "Itinerary: " if short_trip else '["',
+                    "trip": "Trip" if short_trip else '["',
                     "erdos": '{"n":',
                     "crux": '{"input":',
                 }[e.name]

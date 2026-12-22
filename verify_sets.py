@@ -48,7 +48,7 @@ class Fake:
             if self.b == "trip" and getattr(self, "exercise_retry", False):
                 s = (
                     "BCA 324 C AC"
-                    if req.prompt.endswith("Itinerary: ")
+                    if req.prompt.endswith("Trip")
                     else "malformed"
                 )
             out.append([(self.encode(s), s, False)] * req.n)
