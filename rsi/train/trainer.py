@@ -53,21 +53,28 @@ class Trainer:
         self.round += 1
         timer = Timer()
         rng = random.Random(hash((cfg.run.seed, self.round, 0)) & 0xffffffff)
-        roots = [] if self.env.name == 'omega6' else [self.env.root(rng) for _ in range(cfg.propose.roots_per_round)]
-        expander = Expander(cfg.propose, self.env, self.policy, rng)
-        # Identical CPU plan on all ranks, partition before generation.
-        size = cfg.propose.root_budget
-        left = cfg.run.question_budget - self.questions
-        plan = (mixed_roots(self.env, cfg, rng, self.key_counts) if self.env.name == 'omega6'
-                else [Node('root', min(size, left-i*size), 0, [], r)
-                      for i, r in enumerate(roots) if left > i*size])
-        global_groups = len(plan)
-        assert global_groups > 0
-        self.root_families = [t.root.meta.get('family') for t in plan]
-        count, tail = divmod(global_groups, comm.world)
-        self.offset = count * comm.rank + min(tail, comm.rank)
-        trees = plan[self.offset:self.offset + count + int(comm.rank < tail)]
-        expander.grow(trees)
+        if cfg.env.options.get("field_a"):
+            from field_env import generate_round
+            assert comm.world == 1
+            trees,self.field_counts = generate_round(self.env,self.policy,cfg,rng,self.round,self.questions)
+            global_groups=len(trees)
+            self.root_families=[t.root.meta["family"] for t in trees]
+        else:
+            roots = [] if self.env.name == 'omega6' else [self.env.root(rng) for _ in range(cfg.propose.roots_per_round)]
+            expander = Expander(cfg.propose, self.env, self.policy, rng)
+            # Identical CPU plan on all ranks, partition before generation.
+            size = cfg.propose.root_budget
+            left = cfg.run.question_budget - self.questions
+            plan = (mixed_roots(self.env, cfg, rng, self.key_counts) if self.env.name == 'omega6'
+                    else [Node('root', min(size, left-i*size), 0, [], r)
+                          for i, r in enumerate(roots) if left > i*size])
+            global_groups = len(plan)
+            assert global_groups > 0
+            self.root_families = [t.root.meta.get('family') for t in plan]
+            count, tail = divmod(global_groups, comm.world)
+            self.offset = count * comm.rank + min(tail, comm.rank)
+            trees = plan[self.offset:self.offset + count + int(comm.rank < tail)]
+            expander.grow(trees)
         timer.mark('propose')
 
         # Update groups: trees split round-robin; a task belongs to the group of its first tree.
@@ -214,6 +221,10 @@ class Trainer:
         if self.env.name == 'omega6':
             record['family_questions'] = dict(family_counts(self.key_counts))
             record['root_families'] = self.root_families
+        if hasattr(self,"field_counts"):
+            record["field_counts"]=self.field_counts
+            assert sum(x["accepted"] for x in self.field_counts)==len(keys)
+            record["actual_updates"]=sum(x>0 for x in norms)
         if record['solver_samples'] != 8 * len(keys) or self.questions > self.cfg.run.question_budget:
             raise RuntimeError('Invalid Direct G8 budget')
         if not all(map(math.isfinite,norms)):

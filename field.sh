@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# field.sh GPU BENCH WORK_ROOT trial|formal [trial_rounds]
+set -euo pipefail
+umask 077
+gpu=$1 bench=$2 home=$(realpath "$3") mode=$4
+[[ $gpu =~ ^[0-9]+$ ]]
+case "$bench" in crux|knights|erdos|omega6) ;; *) exit 2;; esac
+cd "$(dirname "$0")"
+model=$(realpath "$home/model")
+test -s "$model/model.safetensors.index.json"
+test -e data/omega/test_in.jsonl
+out="$home/runs/$bench/$mode"
+args=()
+case "$mode" in
+ trial)
+   [[ $5 =~ ^[1-9][0-9]?$ ]]
+   args+=("run.max_rounds=$5" run.save_every=1 run.eval_limit=8 run.eval_every_questions=32)
+   ;;
+ formal)
+   python field_check.py "$home/runs/$bench/trial" "$bench"
+   args+=(run.save_every=12 run.eval_limit=0 run.eval_every_questions=1024)
+   ;;
+ *) exit 2;;
+esac
+mkdir -p "$out"
+exec 9>"$home/runs/$bench/active.lock"
+flock -n 9
+exec 8>"/tmp/field-q3-$UID-$gpu.lock"
+flock -n 8
+test ! -e "$out/DONE"
+unset RANK WORLD_SIZE LOCAL_RANK MASTER_ADDR MASTER_PORT TORCHELASTIC_USE_AGENT_STORE
+uuid=$(nvidia-smi -i "$gpu" --query-gpu=uuid --format=csv,noheader)
+busy=$(nvidia-smi -i "$gpu" --query-compute-apps=pid --format=csv,noheader,nounits)
+[[ $uuid == GPU-* && -z $busy ]] || { echo "GPU $gpu unavailable"; exit 1; }
+export CUDA_VISIBLE_DEVICES="$uuid" CUDA_DEVICE_ORDER=PCI_BUS_ID
+export PYTHONHASHSEED=17 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+export OMP_NUM_THREADS=2 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 TOKENIZERS_PARALLELISM=false
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 VLLM_NO_USAGE_STATS=1 DO_NOT_TRACK=1 VLLM_USE_V1=0
+export RSI_MAX_LORAS=1 RSI_TOKEN_ONLY=1 RSI_REUSE_BATCH=1
+echo $$ > "$out/train.pid"
+echo "$gpu $uuid" > "$out/gpu"
+exec python -u -m rsi.train.run --config configs/mt_o1_"$bench".yaml --out "$out" \
+ "name=field-a-q3-$bench-s17" env.options.field_a=true "policy.model=$model" \
+ policy.gpu_memory_utilization=0.40 policy.train_token_budget=4096 policy.gradient_checkpointing=false \
+ policy.dtype=bf16 policy.prefix_caching=true run.question_budget=30000 run.archive_evals=true \
+ propose.problem_max_tokens=384 "${args[@]}"

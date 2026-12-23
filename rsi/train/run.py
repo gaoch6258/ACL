@@ -45,7 +45,14 @@ def main(argv=None):
     comm = Comm()
     if comm.is_main and not a.eval_only:
         (out / 'config.json').write_text(json.dumps(cfg.to_dict(), indent=2))
-    env = make_env(cfg.env.name, cfg.env.family, cfg.env.data_dir, **cfg.env.options)
+    if cfg.env.options.get("field_a"):
+        from field_env import ENVS
+        from rsi.policy.vllm_qwen3 import register
+        register()
+        env=ENVS[cfg.env.name](cfg.env.family,cfg.env.data_dir)
+        from rsi.policy.policy import FieldPolicy as Policy
+    else:
+        env = make_env(cfg.env.name, cfg.env.family, cfg.env.data_dir, **cfg.env.options)
     # Seed the trainable LoRA matrices before constructing the generation backend.
     import torch
     torch.manual_seed(cfg.run.seed)
@@ -61,6 +68,8 @@ def main(argv=None):
         policy.sync()
         evaluate(env, policy, eval_comm, splits, max_tokens, eval_out, 0, 0, limit=cfg.run.eval_limit)
     resumed = trainer.resume()
+    if resumed and cfg.env.options.get("field_a"):
+        (out/"field_resume").write_text(str(trainer.round))
     if not resumed:
         policy.sync()
     print(f'RSI_READY rank={comm.rank} model={pcfg.model} round={trainer.round} questions={trainer.questions} resumed={resumed}', flush=True)

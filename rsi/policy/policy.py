@@ -99,3 +99,12 @@ class Policy:
 
     def close(self):
         shutil.rmtree(self._dir, ignore_errors=True)
+
+
+class FieldPolicy(Policy):
+    def render(self, prompt):
+        # Preserve the Knights benchmark's custom reasoning and answer prefills.
+        if isinstance(prompt,str):
+            return prompt
+        return self.tokenizer.apply_chat_template(prompt,tokenize=False,add_generation_prompt=True,
+                                                   enable_thinking=False)
