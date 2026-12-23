@@ -47,9 +47,12 @@ def one(e,f,m,b,st,limit):
     if m=='vd':
         from vd import vd
         return vd(e,f,b,st,limit)
-    if m in ('gate','cp','gzero'):
+    if m=='gate':
+        from soc import gate
+        return gate(e,b,st,limit)
+    if m in ('cp','gzero'):
         import arms
-        return arms.gate(e,b,st,limit) if m=='gate' else getattr(arms,m)(e,f,b,st,limit)
+        return getattr(arms,m)(e,f,b,st,limit)
     if m=='azr':
         return azr(e,b,st,limit)
     if m=='skill':
@@ -75,9 +78,15 @@ def main(m,b,smoke=False):
     if LORA:
         config.update(OPTIONS)
         if m=='vd':
-            from vd import ALPHA, VOTES
+            from vd import ALPHA, VOTES, PAIRED, EARLY
+            if PAIRED and not smoke:raise ValueError('paired diagnostic requires --smoke')
+            config.update(revision='vd-env-v2',early=EARLY,paired=PAIRED,
+                          train_seq=int(os.getenv('MAX_SEQ','24')),eval_seq=24, reward_floor=0)
             config.update(retention=ALPHA[os.environ['GB_Q23']],votes=VOTES,labels='environment',
                           curriculum_window=[.3,.7],proposals=16,curriculum_candidates=32)
+        if m=='gate':
+            config.update(revision='soc-exec-hard-v2',pool_cap=16384,seed_target=32,
+                          difficulty=8,proposer_group=16,solver_reward='binary')
         if m == 'azr':
             global initialize, azr
             if b == 'knights':
@@ -91,7 +100,12 @@ def main(m,b,smoke=False):
     if (OUT/'DONE').exists():return
     stop=[]
     signal.signal(signal.SIGTERM,lambda *a:stop.append(True))
+    if m in ('vd','gate') and not LORA:raise ValueError('LoRA only')
+    if m=='vd':
+        os.environ.setdefault('MAX_SEQ','24')
+        if int(os.environ['MAX_SEQ'])<24:raise ValueError('need >=24 for VD eval')
     e=Engine()
+    e.limit_eval = (m=='vd')
     f=Online(e,m in ('rzero','skill','grsp','cp','gzero','vd'))
     e.epoch='cold/'
     st=f.restore()

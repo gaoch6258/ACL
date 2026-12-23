@@ -6,6 +6,7 @@ from transformers import AutoTokenizer
 from types import SimpleNamespace
 from contracts import names
 from online import one
+from vd import VOTES
 
 class Fixture:
     def __init__(self, size):
@@ -28,8 +29,8 @@ class Fixture:
         assert self.role=='solver' and not torch.isneginf(logits).any()
         assert len(ps)==1 and '999' not in ps[0]
         if tag.startswith('vd-vote'):
-            assert n==10
-            return [[a(self.bad)]*6+[a(self.good)]*4]
+            assert n==VOTES
+            return [[a(self.bad)]*(n-4)+[a(self.good)]*4]
         assert n==8 and tag=='solver'
         return [[a(self.bad)]*5+[a(self.good)]*3]
 
@@ -45,7 +46,7 @@ def run(size):
             ('erdos',dict(n=4,edges=[[0,1],[1,2]],query='components'),'<answer>2</answer>','<answer>3</answer>')]:
         e.data,e.good,e.bad=data,good,bad
         rows,d=one(e,e,'vd',domain,dict(step=1),1)
-        assert len(rows)==8 and d['results'][0]['h']==3 and d['results'][0]['consensus']==6
+        assert len(rows)==8 and d['results'][0]['h']==3 and d['results'][0]['consensus']==max(4,VOTES-4)
         assert all(r['adv']<0 for r in rows[:5]) and all(r['adv']>0 for r in rows[5:])
         assert d['proposer']['mask']['digest']!=d['curriculum']['mask']['digest']
         assert not e.net.logits_processor._forward_hooks

@@ -58,10 +58,27 @@ class Engine:
         params=[SamplingParams(n=n,temperature=0 if greedy else .8,max_tokens=cap,
                                stop=['</answer>'] if prompts[i].endswith('<answer>\n(1)') else None,
                                include_stop_str_in_output=True,seed=(int(key[:7],16)+i),stop_token_ids=[151645,151643]) for i in range(len(inp))]
-        outs=self.llm.generate([dict(prompt_token_ids=x) for x in inp],params,use_tqdm=False)
+        engine=self.llm.llm_engine
+        sched=getattr(engine,"scheduler",[])
+        def preemptions():
+            return sum(s.num_cumulative_preemption for s in sched) if sched and all(hasattr(s,"num_cumulative_preemption") for s in sched) else None
+        before=preemptions()
+        cfg=[]
+        # V0, single synchronous caller. Change only the per-step scheduling limit.
+        if getattr(self,"limit_eval",False) and self.epoch=="eval/":
+            if len(sched)!=1 or not hasattr(sched[0],"scheduler_config"):
+                raise RuntimeError("unverified eval scheduler")
+            sc=sched[0].scheduler_config
+            cfg.append((sc,sc.max_num_seqs))
+            sc.max_num_seqs=24
+        try:
+            outs=self.llm.generate([dict(prompt_token_ids=x) for x in inp],params,use_tqdm=False)
+        finally:
+            for sc,old in cfg:sc.max_num_seqs=old
         rows=[[dict(y=o.text,ids=list(o.token_ids),stop=o.finish_reason) for o in s.outputs] for s in outs]
         assert len(rows)==len(prompts) and all(len(r)==n for r in rows)
-        info=dict(tag=tag,model=self.label,cap=cap,n=n,groups=len(rows),
+        info=dict(tag=tag,truncated=sum(x['stop']=='length' for r in rows for x in r),
+                  preemptions=preemptions()-before if before is not None else None,model=self.label,cap=cap,n=n,groups=len(rows),
                   tokens=sum(len(x['ids']) for r in rows for x in r),sec=round(time.time()-started,2))
         print('GENERATED',info,flush=True)
         self.meter.append(info)

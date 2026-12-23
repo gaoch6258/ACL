@@ -1,4 +1,5 @@
 """COLM'26 Vocabulary Dropout, with environment labels only for the final Solver rollouts."""
+import time
 import ast
 import hashlib
 import json
@@ -17,7 +18,53 @@ from step import group
 import azr_domains_v2 as env
 import knight_azr as knights
 
-VOTES = 10
+VOTES = int(os.environ.get("VD_VOTES", "8"))
+PAIRED = os.environ.get("VD_PAIRED") == "1"
+EARLY = os.environ.get("VD_EARLY") == "1"
+if VOTES not in (8, 9, 10) or (PAIRED and (EARLY or VOTES != 10)):
+    raise ValueError("VD_VOTES must be 8,9,10. Paired tests require 10 without early stop.")
+
+def accepted(h,n):
+    return 3*n <= 10*h <= 7*n
+
+def score(h,n,penalty):
+    return max(0., min(h,n-h)/n - penalty)
+
+def mode_count(keys):
+    return max(Counter(k for k in keys if k is not None).values(),default=0)
+
+def ballot(e,tag,b,tasks,prompts):
+    # Only curriculum selection may short-circuit. Proposer needs exact scores.
+    cutoff = 7*VOTES//10 + 1
+    partial = EARLY and tag == "regenerate"
+    m = cutoff if partial else VOTES
+    if not tasks:return [],[],{}
+    def draw(label,ps,n):
+        answers=e.gen(label,ps,n,CAP[b])
+        assert len(answers)==len(ps) and all(len(xs)==n for xs in answers)
+        return answers
+    vectors=draw("vd-vote-"+tag,prompts,m)
+    keys=[[choice(b,t,a) for a in batch] for (_,t),batch in zip(tasks,vectors)]
+    if partial:
+        more=[i for i,x in enumerate(keys) if mode_count(x)<cutoff]
+        if more:
+            tail=draw("vd-tail-"+tag,[prompts[i] for i in more],VOTES-m)
+            for i,xs in zip(more,tail):
+                vectors[i].extend(xs)
+                keys[i].extend(choice(b,tasks[i][1],a) for a in xs)
+    counts=[mode_count(x) for x in keys]
+    paired={}
+    if PAIRED:
+        for n in (8,9,10):
+            select=[accepted(mode_count(x[:n]),n) for x in keys]
+            baseline=[accepted(h,10) for h in counts]
+            paired[str(n)]=dict(selected=sum(select),overlap=sum(a and b for a,b in zip(select,baseline)),
+                changed=sum(a!=b for a,b in zip(select,baseline)))
+    return counts,[len(x) for x in keys],dict(paired=paired,
+           truncated=sum(a["stop"]=="length" for xs in vectors for a in xs),
+           high=sum(10*h>7*VOTES for h in counts),low=sum(10*h<3*VOTES for h in counts),
+           hits=sum(hit(b,t,a) for (_,t),xs in zip(tasks,vectors) for a in xs),
+           calls=sum(map(len,keys)))
 ALPHA = {'4': .85, '8': .75}
 FIELDS = dict(knights='A B C D E F G H I J',
               crux='code x def f(x): return',
@@ -115,15 +162,15 @@ def hit(b,t,a):
 def phase(e,f,b,step,tag,count):
     f.serve('proposer')
     p, samples, mask = masked_batch(e,b,step,tag,count)
+    start=time.monotonic()
     tasks = [(i,t) for i,a in enumerate(samples) if (t:=parse(b,a))]
+    verification=time.monotonic()-start
     f.serve()
     prompts = [ask(e,b,t) for _,t in tasks]
-    votes = e.gen('vd-vote-'+tag,prompts,VOTES,CAP[b]) if tasks else []
-    valid = []
-    for (i,t),sp,answers in zip(tasks,prompts,votes):
-        counts = Counter(v for a in answers if (v:=choice(b,t,a)) is not None)
-        valid.append((i,t,sp,max(counts.values(),default=0)))
+    counts,draws,stats=ballot(e,tag,b,tasks,prompts)
+    valid=[(i,t,sp,h) for (i,t),sp,h in zip(tasks,prompts,counts)]
     log = dict(mask=mask, proposals=[a['y'] for a in samples], valid=len(tasks),
+               draws=draws, ballot=stats, verification=verification,
                votes=[(i,h) for i,t,sp,h in valid])
     return p,samples,valid,log
 
@@ -133,10 +180,10 @@ def vd(e,f,b,st,limit):
     penalties = cluster_share([json.dumps(t['x'],sort_keys=True) for _,t,_,_ in valid])
     scores = [-1.]*len(samples)
     for j,(i,t,_,h) in enumerate(valid):
-        scores[i] = min(h,VOTES-h)/VOTES - penalties[j]
+        scores[i] = score(h,VOTES,penalties[j])
     update = f.train('proposer',group(p,samples,scores,'proposer'))
     _,_,pool,second = phase(e,f,b,st['step'],'regenerate',32)
-    selected = [z for z in pool if 3<=z[3]<=7][:limit]
+    selected = [z for z in pool if accepted(z[3],VOTES)][:limit]
     gs = e.gen('solver',[z[2] for z in selected],8,CAP[b]) if selected else []
     rows,results = [],[]
     for (i,t,sp,h),answers in zip(selected,gs):
