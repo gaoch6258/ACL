@@ -10,6 +10,7 @@ from rsi.envs.base import last_tag, last_boxed_int
 import ina_core as core
 from ina_core import compact, mean
 from set_credit import credit, quality
+from ina_study import selected, trace_edit
 from set_env import build, signature, sims, mode_at, SEED, parse_trip_line
 from set_prompts import prompt, CR, MATH
 
@@ -52,6 +53,7 @@ def token_text(policy, tok):
 
 def cycle(policy, e, comm, r, select, remaining, frontier, memory, *, scoped=False):
     window = frontier is not None
+    study = selected(e.name, "window" if window else "independent") if scoped else None
     mode = mode_at(e, r)
     following = mode_at(e, r + 1)
     channels = Counter()
@@ -135,6 +137,7 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory, *, scoped=Fal
                 examples = []
             anchors += [dict(obj=o, sig=signature(e.name, o)) for o in examples]
             b = dict(
+                study=study,
                 i=agent,
                 depth=depth,
                 j=j,
@@ -359,7 +362,12 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory, *, scoped=Fal
                     v["solver"] == (i + 2) % 3 and v["author"] == nxt
                     for v in controls + treated
                 )
-                t["future"] = utility(treated) - utility(controls)
+                if study=="peritem":
+                    assert treated[k]["parent_index"]==k and treated[k]["parent_key"]==t["key"]
+                    score = treated[k]["reward"]
+                else:
+                    score = utility(treated)
+                t["future"] = score - utility(controls)
                 future.append(t["future"])
         # Each accepted item receives token credit. Rejected attempts remain negative.
         rows = b["items"]
@@ -371,7 +379,10 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory, *, scoped=Fal
         for k, (p, ids, token_set) in enumerate([x["seq"] for x in rows] + reject):
             adv = (rewards[k] - mu) / (sd + 1e-4) if sd > 1e-9 else 0.0
             if k < 4:
-                adv += rows[k].get("future", 0.0)
+                rows[k]["immediate_adv"] = adv
+                applied = 0.0 if study=="nofuture" else rows[k].get("future", 0.0)
+                rows[k]["applied_future"] = applied
+                adv += applied
                 rows[k]["adv"] = adv
             samples[i].append(TrainSample(p, ids, adv, w, token_set, "problem"))
         records.append(
@@ -379,6 +390,7 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory, *, scoped=Fal
                 author=i,
                 depth=b["depth"],
                 slot=j,
+                edit=trace_edit(rows,b["prior"]) if study=="edit" else None,
                 prior=[x["key"] for x in b["prior"]],
                 refs=b["refs"],
                 invalid=sum(b["rejected"].values()) if scoped else len(reject),
@@ -386,8 +398,8 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory, *, scoped=Fal
                 future=[x.get("future", 0.) for x in rows],
                 items=[
                     {
-                        k: x[k]
-                        for k in (
+                        **{k:x.get(k) for k in ("parent_index","parent_key")},
+                        **{k: x[k] for k in (
                             "obj",
                             "key",
                             "hits",
@@ -398,10 +410,10 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory, *, scoped=Fal
                             "reference_similarity",
                             "overlap",
                             "reward",
-                            "adv",
+                            "adv", "immediate_adv", "applied_future",
                             "attempt",
                             "truncated",
-                        )
+                        )}
                     }
                     for x in rows
                 ],
@@ -415,7 +427,7 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory, *, scoped=Fal
     assert all(abs(sum(s.weight for s in g) - 1) < 1e-6 for g in samples)
     fail = sum(reasons.values())
     return samples, dict(
-        unique=count,
+        study=study, unique=count,
         solver_samples=count * 8,
         mode=mode,
         band=band, channels=dict(channels),

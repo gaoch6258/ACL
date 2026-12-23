@@ -1,14 +1,21 @@
-"""Independent gates for eight macro-INA jobs. Require a real reload and live gradients."""
+"""Gates for four follow-up studies. Require a real reload and live gradients."""
 from pathlib import Path
 import json, math, sys
 from rsi.train.local_ckpt import sha, latest
 from field_budget import BANDS
+from ina_study import selected, verify_round
+import hashlib
 
 
 def check(d, bench, scheme):
     def read(name):
         return json.loads((d/name).read_text())
-    cfg = read("config.json")["config"]
+    meta=read("config.json")
+    cfg=meta["config"]
+    study=selected(bench,scheme)
+    assert meta["study"]==study and "ina_study.py" in meta["sources"]
+    for file,digest in meta["sources"].items():
+        assert hashlib.sha256((Path(__file__).parent/file).read_bytes()).hexdigest()==digest
     model = (d.parents[3]/"model").resolve(strict=True).name
     tag = {"Qwen3-4B-Base":"scale", "Qwen3-8B-Base":"scale8"}[model]
     assert cfg["name"] == f"{tag}-{bench}-{scheme}-trial"
@@ -17,6 +24,7 @@ def check(d, bench, scheme):
     name = latest(ck)
     assert sha(ck/name) == (ck/(name+".sha256")).read_text()
     n = int(name[6:12])
+    assert n >= len(BANDS[bench])
     resume = read("resume.json")
     assert n >= 2 and 0 < resume["round"] < n and len(set(resume["digests"])) == 3
     window = scheme == "window"
@@ -33,6 +41,7 @@ def check(d, bench, scheme):
         assert z["band"] == json.loads(json.dumps(bands[(r-1)%len(bands)]))
         assert len(z["future"]) == (24 if window and r>1 else 12)
         assert all(map(math.isfinite,z["future"]))
+        verify_round(z,study)
         a = z["ranks"][0]
         seconds += a["sec"]
         for pair,update in zip(signal,a["updates"],strict=True):

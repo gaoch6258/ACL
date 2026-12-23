@@ -203,7 +203,9 @@ def main():
         ).hexdigest(),
     )
     if scoped:
-        for f in ("scale_proposals.py","field_syntax.py","field_env.py","field_base.py","field_budget.py"):
+        from ina_study import selected
+        meta["study"] = selected(bench,scheme)
+        for f in ("ina_study.py","scale_proposals.py","field_syntax.py","field_env.py","field_base.py","field_budget.py"):
             meta["sources"][f] = hashlib.sha256(Path(f).read_bytes()).hexdigest()
     parent = set_p0.lineage(meta, bench, scheme)
     offset = meta.get("continuation", {}).get("round", 0)

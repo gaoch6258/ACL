@@ -12,6 +12,11 @@ size=$(basename "$model")
 case "$size" in Qwen3-4B-Base|Qwen3-8B-Base) ;; *) exit 2;; esac
 scheme=$5
 case "$scheme" in independent|window) ;; *) exit 2;; esac
+[[ $size == Qwen3-4B-Base ]]
+case "${INA_STUDY:?}-$bench-$scheme" in
+    edit-knights-independent|edit-knights-window|nofuture-crux-window|peritem-crux-window) ;;
+    *) exit 2 ;;
+esac
 cache=${RSI_NODE_CACHE:-/tmp/gch-rsi-cache-$UID}
 if [[ ${RSI_SHARED_ONLY:-0} != 1 ]]; then
     [[ -d "$cache" && ! -L "$cache" && -O "$cache" && -f "$cache/.rsi-base-ready" ]] || {
