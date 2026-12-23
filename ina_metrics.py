@@ -143,34 +143,35 @@ def append_ina(stats, roots):
             continue
         states[key] = state
     if h=="63490558":
-        for gpu,bench in enumerate(("knights","crux","erdos","omega6"),4):
-            run=Path("/data/ningkong/gch/fieldA-q3-63490558/runs")/bench
-            d=run/"formal"
-            key=bench+"_field"
-            if not (d/"config.json").exists():
-                if (run/"trial").resolve() in active:
-                    states[key]=1
-                continue
-            try:
-                assert int((d/"gpu").read_text().split()[0])==gpu
-                row=field_row(d,bench,now)
-            except (OSError,ValueError,AssertionError,KeyError):
-                row=None
-            if row:
-                stats["runs"][key]=row
-                states[key]=5 if row[7] else 3 if d.resolve() in active else 4
-            else:
-                states[key]=2 if d.resolve() in active else 4
+        for suffix,tag in (("field","q3"),("base_field","q3base")):
+            for gpu,bench in enumerate(("knights","crux","erdos","omega6"),4):
+                run=Path("/data/ningkong/gch")/("fieldA-"+tag+"-63490558")/"runs"/bench
+                d=run/"formal"
+                key=bench+"_"+suffix
+                if not (d/"config.json").exists():
+                    if (run/"trial").resolve() in active:
+                        states[key]=1
+                    continue
+                try:
+                    assert int((d/"gpu").read_text().split()[0])==gpu
+                    row=field_row(d,bench,now,tag)
+                except (OSError,ValueError,AssertionError,KeyError):
+                    row=None
+                if row:
+                    stats["runs"][key]=row
+                    states[key]=5 if row[7] else 3 if d.resolve() in active else 4
+                else:
+                    states[key]=2 if d.resolve() in active else 4
     if states:
         stats["ina"] = states
     return stats
 
 
-def field_row(d,bench,now):
+def field_row(d,bench,now,tag="q3"):
     cfg=json.loads((d/"config.json").read_text())
-    assert cfg["name"]=="field-a-q3-"+bench+"-s17"
+    assert cfg["name"]=="field-a-"+tag+"-"+bench+"-s17"
     assert cfg["run"]["question_budget"]==30000 and cfg["run"]["eval_limit"]==0
-    assert cfg["env"]["options"]["field_a"] and Path(cfg["policy"]["model"]).name=="Qwen3-4B"
+    assert cfg["env"]["options"]["field_a"] and Path(cfg["policy"]["model"]).name==("Qwen3-4B-Base" if tag=="q3base" else "Qwen3-4B")
     files=sorted((d/"rounds").glob("round-*.json"))
     if not files:
         return None
