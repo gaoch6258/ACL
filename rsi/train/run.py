@@ -56,11 +56,14 @@ def main(argv=None):
             if actual!=expected:
                 raise RuntimeError(f"GPU mismatch: {actual} != {expected}")
         register()
-        env=ENVS[cfg.env.name](cfg.env.family,cfg.env.data_dir)
+        data_dir = cfg.env.data_dir
+        if cfg.env.options.get("q3base") and os.getenv("RSI_NODE_CACHE"):
+            data_dir = str(Path(os.environ["RSI_NODE_CACHE"]) / data_dir)
+        env=ENVS[cfg.env.name](cfg.env.family,data_dir)
         if cfg.env.options.get("q3base"):
             from field_base import BasePolicy as Policy, BaseKnights
             if cfg.env.name=="knights":
-                env=BaseKnights(cfg.env.family,cfg.env.data_dir)
+                env=BaseKnights(cfg.env.family,data_dir)
         else:
             from rsi.policy.policy import FieldPolicy as Policy
     else:
@@ -69,6 +72,11 @@ def main(argv=None):
     import torch
     torch.manual_seed(cfg.run.seed)
     pcfg = cfg.policy
+    if cfg.env.options.get("q3base") and os.getenv("RSI_NODE_CACHE"):
+        from dataclasses import replace
+        cache = Path(os.environ["RSI_NODE_CACHE"])
+        pcfg = replace(pcfg, model=str(cache/"models"/Path(pcfg.model).name))
+        print("RSI_LOCAL", pcfg.model, env.data_dir, sys.executable, flush=True)
     policy = Policy(pcfg, seed=cfg.run.seed + comm.rank, learner=Learner(pcfg, cfg.propose.temperature))
     if cfg.env.options.get("q3base"):
         policy.backend.eos_ids=[151645,151643]
@@ -137,6 +145,8 @@ def main(argv=None):
         if trainer.round % cfg.run.save_every == 0 or done or stop['flag'] or (due and cfg.run.archive_evals):
             trainer.save()
         if due:
+            if trainer.mirror:
+                trainer.mirror.flush()
             assess()
             if cfg.run.archive_evals and comm.is_main:
                 pending.unlink(missing_ok=True)
@@ -144,6 +154,8 @@ def main(argv=None):
         if stop['flag']:
             print('RSI_STOPPED_ON_SIGNAL', flush=True)
             break
+    if trainer.mirror:
+        trainer.mirror.close()
     policy.close()
     if comm.is_main and trainer.questions >= cfg.run.question_budget:
         (out / 'DONE').write_text(json.dumps(dict(round=trainer.round, questions=trainer.questions)))

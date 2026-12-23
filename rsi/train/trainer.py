@@ -44,6 +44,13 @@ class Trainer:
         self.round = 0
         self.questions = 0
         self.key_counts: Counter = Counter()
+        self.mirror = None
+        if cfg.env.options.get("q3base") and os.getenv("RSI_NODE_CACHE"):
+            from rsi.train.local_ckpt import LocalMirror
+            if comm.world != 1:
+                raise ValueError("Local checkpoints require a single training rank")
+            self.mirror = LocalMirror(self.out, Path(os.environ["RSI_NODE_CACHE"])/"ckpt",
+                                      cfg.run.keep_checkpoints)
         self.max_tokens = cfg.env.solver_max_tokens or env.solver_max_tokens
         (self.out / 'rounds').mkdir(parents=True, exist_ok=True)
 
@@ -249,11 +256,15 @@ class Trainer:
             learner = self.policy.learner
             target = ck / self._ckpt_name(self.round)
             tmp = target.with_suffix('.tmp')
-            torch.save(dict(adapter=learner.adapter_state() if learner else None,
+            state = dict(adapter=learner.adapter_state() if learner else None,
                             optimizer=learner.opt.state_dict() if learner else None, round=self.round,
                             questions=self.questions, key_counts=dict(self.key_counts), config=self.cfg.to_dict(),
                             role='main', backend_calls=calls, policy_version=self.policy.version,
-                            eval_pending=(self.out / 'evaluated' / f'q{self.questions:06d}.pending').exists()), tmp)
+                            eval_pending=(self.out / 'evaluated' / f'q{self.questions:06d}.pending').exists())
+            if self.mirror:
+                self.mirror.save(target.name, state)
+                return
+            torch.save(state, tmp)
             os.replace(tmp, target)
         self.comm.barrier()
         if self.comm.is_main:
@@ -269,10 +280,15 @@ class Trainer:
     def resume(self) -> bool:
         import torch
         pointer = self.out / 'ckpt' / 'LATEST'
-        if not pointer.exists():
-            return False
-        name = pointer.read_text().strip()
-        state = torch.load(self.out / 'ckpt' / name, map_location='cpu', weights_only=False)
+        if self.mirror:
+            path = self.mirror.resume_path()
+            if path is None:
+                return False
+        else:
+            if not pointer.exists():
+                return False
+            path = self.out / 'ckpt' / pointer.read_text().strip()
+        state = torch.load(path, map_location='cpu', weights_only=False)
         if state['config']['env'] != self.cfg.to_dict()['env'] or state['config']['propose'] != self.cfg.to_dict()['propose']:
             raise ValueError('checkpoint environment/proposal config differs from the requested run')
         if self.policy.learner is not None:

@@ -9,7 +9,23 @@ cd "$(dirname "$0")"
 model=$(realpath "$home/model")
 test -s "$model/model.safetensors.index.json"
 [[ $(basename "$model") == Qwen3-4B-Base ]]
-test -e data/omega/test_in.jsonl
+cache=${RSI_NODE_CACHE:-/tmp/gch-rsi-cache-$UID}
+if [[ ${RSI_SHARED_ONLY:-0} != 1 ]]; then
+    [[ -d "$cache" && ! -L "$cache" && -O "$cache" && -f "$cache/.rsi-base-ready" ]] || {
+        echo "Prepare the verified node cache first: $cache" >&2; exit 1; }
+    export RSI_NODE_CACHE="$(realpath "$cache")"
+    grep -Fxq 906bfd4b4dc7f14ee4320094d8b41684abff8539 "$RSI_NODE_CACHE/.rsi-base-ready"
+    export PATH="$RSI_NODE_CACHE/azr/bin:$PATH"
+    export PYTHONPATH="$RSI_NODE_CACHE/overlay"
+    unset PYTHONHOME
+    test -x "$RSI_NODE_CACHE/azr/bin/python"
+    test -s "$RSI_NODE_CACHE/models/Qwen3-4B-Base/model.safetensors.index.json"
+    test -s "$RSI_NODE_CACHE/data/omega/test_in.jsonl"
+    test -s "$RSI_NODE_CACHE/data/geometry_polygon_color/test_out.jsonl"
+else
+    unset RSI_NODE_CACHE
+    test -s data/omega/test_in.jsonl
+fi
 out="$home/runs/$bench/$mode"
 args=()
 case "$mode" in
