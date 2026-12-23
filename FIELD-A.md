@@ -39,3 +39,7 @@ bash field.sh GPU BENCH WORK formal
 ```
 
 Require measured throughput, finite gradients and signal in both roles before starting formal training. The launcher checks the trial before opening the formal run. Formal evaluation uses the complete holdout at zero, on crossing each 1,024-group threshold and at termination. Trial evaluations are excluded.
+
+## Coverage retries
+
+After two eight-candidate JSON draws, a root with missing slots can use an alternative fixed-width numeric grammar. Each digit is sampled by the proposer with the corresponding restricted softmax in training. It specifies operands, operators and structural fields under the same macro constraint. The grammar restricts the range of representable exercises, for example using a spanning tree plus extra edges for diameter. No independently generated question fills a slot. The same compiler and deduplication checks apply. Track numeric_accepted and numeric_draws in field_counts to quantify this intervention. The original JSON parser also accepts unambiguous function-call spellings and equivalent Euclidean chains ending in one.

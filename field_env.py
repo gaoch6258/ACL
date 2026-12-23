@@ -2,6 +2,7 @@
 import json
 
 from rsi.core.types import InvalidProposal, Root
+from field_syntax import compact_request,compact,normalize
 from rsi.envs.ina_crux import FreeCrux, check
 from rsi.envs.ina_knights import FreeKnights
 from rsi.envs.set_tasks import FreeGraph, FreeMath
@@ -65,7 +66,7 @@ def make_root(env, band, seed):
 def build(env, root, text):
     band = root.meta["band"]
     try:
-        obj = json.loads(text.strip())
+        obj = normalize(band,json.loads(text.strip()))
         check(obj!=root.meta.get("demo"),"copied format example")
         if env.name=="knights":
             check(type(obj) is list and len(obj)==band, "speaker count")
@@ -86,7 +87,7 @@ def build(env, root, text):
         return task
     except InvalidProposal:
         raise
-    except (TypeError,ValueError,KeyError,IndexError,OverflowError,RecursionError) as e:
+    except (TypeError,ValueError,KeyError,IndexError,AttributeError,OverflowError,RecursionError) as e:
         raise InvalidProposal("malformed payload") from e
 
 
@@ -107,23 +108,32 @@ def generate_round(env, policy, cfg, rng, index, questions):
     invalid = [[] for _ in roots]
     counts = [Counter() for _ in roots]
     prompts = [policy.render([dict(role="user",content=t.root.instruction)])+t.root.meta.get("prefill","") for t in roots]
-    for attempt in range(6):
+    for attempt in range(12):
         pending = [i for i,t in enumerate(roots) if len(t.children)<t.budget]
         if not pending:
             break
-        gens = [Gen(prompts[i],8 if attempt==0 else 16,cfg.propose.problem_max_tokens,
-                    temperature=cfg.propose.temperature) for i in pending]
-        for i, batch in zip(pending,policy.generate(gens),strict=True):
+        numeric = attempt>=2
+        if numeric:
+            gens=[compact_request(roots[i].root.meta["band"],policy,16 if attempt==2 else 32,
+                                  cfg.propose.temperature) for i in pending]
+        else:
+            gens=[Gen(prompts[i],8,cfg.propose.problem_max_tokens,
+                      temperature=cfg.propose.temperature) for i in pending]
+        for i,gen,batch in zip(pending,gens,policy.generate(gens),strict=True):
             t = roots[i]
             for ids,text,trunc in batch:
                 counts[i]["draws"]+=1
                 counts[i]["tokens"]+=len(ids)
-                action=Action(prompts[i],ids,text,None,True,trunc,"problem")
+                action=Action(gen.prompt,ids,text,gen.choice,True,trunc,"problem")
                 child=Node("problem",1,1,[],t.root,t,text,[action])
                 try:
                     clean=t.root.meta.get("prefill","")+text.strip()
                     if clean.startswith("```") and clean.endswith("```"):
                         clean=clean[3:-3].removeprefix("json").strip()
+                    if numeric:
+                        counts[i]["numeric_draws"]+=1
+                        clean=json.dumps(compact(t.root.meta["band"],text))
+                        child.text=clean
                     child.task=build(env,t.root,clean)
                 except InvalidProposal as exc:
                     counts[i]["invalid"]+=1
@@ -136,6 +146,7 @@ def generate_round(env, policy, cfg, rng, index, questions):
                 if child.task.key in seen:
                     counts[i]["duplicate"]+=1
                 elif len(t.children)<t.budget:
+                    if numeric:counts[i]["numeric_accepted"]+=1
                     t.children.append(child)
                     seen.add(child.task.key)
                 else:
