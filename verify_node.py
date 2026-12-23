@@ -7,15 +7,30 @@ import tempfile
 from rsi.train.local_ckpt import LocalMirror, latest, sha
 
 
+def mount(path):
+    # OverlayFS can report different device numbers for files and directories on
+    # one mount. fdinfo follows the final symlink and identifies its real mount.
+    fd=os.open(path,os.O_PATH | os.O_CLOEXEC)
+    try:
+        fields=Path(f"/proc/self/fdinfo/{fd}").read_text().splitlines()
+        return next(line.split()[1] for line in fields if line.startswith("mnt_id:"))
+    finally:
+        os.close(fd)
+
+
 def main(cache, source, scratch):
     import torch, peft, transformers, vllm
     from field_env import ENVS
     cache=cache.resolve()
     assert cache.stat().st_uid==os.getuid() and cache.stat().st_mode & 0o022 == 0
-    local=cache.stat().st_dev
-    assert local!=scratch.stat().st_dev and local!=source.stat().st_dev
+    local=mount(cache)
+    mounts={line.split()[0]:line.split(" - ",1)[1].split()[0]
+            for line in Path("/proc/self/mountinfo").read_text().splitlines()}
+    assert mounts[local] in ("ext4","overlay","xfs","btrfs"),mounts[local]
+    print("RSI_MOUNTS",local,mounts[local],mount(scratch),mounts[mount(scratch)])
+    assert local!=mount(scratch) and local!=mount(source)
     for module in (torch,peft,transformers,vllm):
-        assert Path(module.__file__).stat().st_dev==local,module.__file__
+        assert mount(Path(module.__file__))==local,module.__file__
         print(module.__name__,module.__version__,module.__file__)
     model=cache/"models/Qwen3-4B-Base"
     expected=["4c807e2503d68ae373d508689d00a41f4b33f33c2536da97ab81a20caddc1241",
@@ -25,10 +40,10 @@ def main(cache, source, scratch):
     assert sha(index)=="d6c42883a895dfef5b0080ed2116a1bcd764f558406b98923d675978a1abf29c"
     shards=sorted(set(json.loads(index.read_bytes())["weight_map"].values()))
     for name,digest in zip(shards,expected,strict=True):
-        assert (model/name).stat().st_dev==local and sha(model/name)==digest
+        assert mount((model/name))==local and sha(model/name)==digest
     for f in model.iterdir():
         if f.is_file():
-            assert f.stat().st_dev==local
+            assert mount(f)==local
     cfg=transformers.AutoConfig.from_pretrained(model,local_files_only=True)
     tok=transformers.AutoTokenizer.from_pretrained(model,local_files_only=True)
     assert cfg.model_type=="qwen3" and tok.eos_token_id==151643 and tok.chat_template
@@ -38,7 +53,7 @@ def main(cache, source, scratch):
             for split in part.holdout_splits:
                 f=part.data_dir/(split+".jsonl")
                 src=source/f.relative_to(cache/"data")
-                assert f.stat().st_dev==local and sha(f)==sha(src),f
+                assert mount(f)==local and sha(f)==sha(src),f
         sizes=[len(env.holdout(split)) for split in env.holdout_splits]
         assert sizes==dict(knights=[500],crux=[800],erdos=[296],omega6=[600,300])[b]
         print(b,sizes)
