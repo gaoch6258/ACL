@@ -8,7 +8,12 @@ case "$bench" in crux|knights|erdos|omega6) ;; *) exit 2;; esac
 cd "$(dirname "$0")"
 model=$(realpath "$home/model")
 test -s "$model/model.safetensors.index.json"
-[[ $(basename "$model") == Qwen3-4B-Base ]]
+size=$(basename "$model")
+case "$size" in
+   Qwen3-4B-Base) tag=q3base; budget=4096; gradient=false ;;
+   Qwen3-8B-Base) tag=q38base; budget=3072; gradient=true ;;
+   *) exit 2;;
+esac
 cache=${RSI_NODE_CACHE:-/tmp/gch-rsi-cache-$UID}
 if [[ ${RSI_SHARED_ONLY:-0} != 1 ]]; then
     [[ -d "$cache" && ! -L "$cache" && -O "$cache" && -f "$cache/.rsi-base-ready" ]] || {
@@ -19,10 +24,14 @@ if [[ ${RSI_SHARED_ONLY:-0} != 1 ]]; then
     export PYTHONPATH="$RSI_NODE_CACHE/overlay"
     unset PYTHONHOME
     test -x "$RSI_NODE_CACHE/azr/bin/python"
-    test -s "$RSI_NODE_CACHE/models/Qwen3-4B-Base/model.safetensors.index.json"
+    if [[ $tag == q38base ]]; then
+        grep -Fxq 49e3418fbbbca6ecbdf9608b4d22e5a407081db4 "$RSI_NODE_CACHE/.rsi-8b-ready"
+    fi
+    test -s "$RSI_NODE_CACHE/models/$size/model.safetensors.index.json"
     test -s "$RSI_NODE_CACHE/data/omega/test_in.jsonl"
     test -s "$RSI_NODE_CACHE/data/geometry_polygon_color/test_out.jsonl"
 else
+    [[ $tag == q3base ]]
     unset RSI_NODE_CACHE
     test -s data/omega/test_in.jsonl
 fi
@@ -60,7 +69,7 @@ export RSI_MAX_LORAS=1 RSI_TOKEN_ONLY=1 RSI_REUSE_BATCH=1
 echo $$ > "$out/train.pid"
 echo "$gpu $uuid" > "$out/gpu"
 exec python -u -m rsi.train.run --config configs/mt_o1_"$bench".yaml --out "$out" \
- "name=field-a-q3base-$bench-s17" env.options.field_a=true env.options.q3base=true "policy.model=$model" \
- policy.gpu_memory_utilization=0.40 policy.train_token_budget=4096 policy.gradient_checkpointing=false \
+ "name=field-a-$tag-$bench-s17" env.options.field_a=true env.options.q3base=true "policy.model=$model" \
+ policy.gpu_memory_utilization=0.40 policy.train_token_budget="$budget" policy.gradient_checkpointing="$gradient" \
  policy.dtype=bf16 policy.prefix_caching=true run.question_budget=30000 run.archive_evals=true \
  propose.problem_max_tokens=384 "${args[@]}"
