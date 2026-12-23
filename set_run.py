@@ -121,6 +121,7 @@ def main():
         from rsi.train.local_ckpt import LocalMirror
         cache = Path(os.environ["RSI_NODE_CACHE"])
         register()
+    large = scoped and Path(os.environ["INA_MODEL"]).name == "Qwen3-8B-Base"
     stage, limit, path = sys.argv[1:]
     limit = int(limit)
     out = Path(path)
@@ -145,16 +146,16 @@ def main():
     cfg = load(
         f"configs/mt_o1_{bench}.yaml",
         [
-            ("name=scale-" if scoped else "name=set-") + bench + "-" + scheme + "-" + stage,
+            ("name=scale8-" if large else "name=scale-" if scoped else "name=set-") + bench + "-" + scheme + "-" + stage,
             "policy.model=" + str(Path(os.environ["INA_MODEL"]).resolve()),
             "solve.probes=[]",
             "policy.updates_per_round=1",
-            "policy.train_token_budget=4096" if scoped else "policy.train_token_budget=6144",
+            "policy.train_token_budget=3072" if large else "policy.train_token_budget=4096" if scoped else "policy.train_token_budget=6144",
             "policy.dtype=bf16",
             "policy.sleep_between_phases=false",
             "policy.gpu_memory_utilization=0.41",
             "policy.prefix_caching=true",
-            "policy.gradient_checkpointing=false",
+            "policy.gradient_checkpointing=true" if large else "policy.gradient_checkpointing=false",
             "policy.lr=0.00001",
             f"run.question_budget={budget}",
             "run.seed=17",
@@ -168,7 +169,7 @@ def main():
     data = str(cache / cfg.env.data_dir) if scoped else cfg.env.data_dir
     env = BaseKnights(data_dir=data) if scoped and bench == "knights" else tasks.create(bench, data)
     if scoped:
-        assert pc.model == str(cache / "models/Qwen3-4B-Base")
+        assert pc.model == str(cache / "models" / ("Qwen3-8B-Base" if large else "Qwen3-4B-Base"))
         print("INA_LOCAL", pc.model, data, sys.executable, flush=True)
     if window:
         frontier = make_initial(env)

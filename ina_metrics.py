@@ -118,8 +118,9 @@ def append_ina(stats, roots):
         trip = runs / "p0" / "trip" / "independent"
         if (trip / "formal/rounds/round-000019.json").is_file():
             roots["trip_set_ina"] = trip
-    if h == "62920116":
-        scale = Path("/data/ningkong/gch/scale-ina-q3base-62920116/runs")
+    if h in ("62920116","63490558"):
+        model_tag = "q3base" if h=="62920116" else "q38base"
+        scale = Path("/data/ningkong/gch") / ("scale-ina-"+model_tag+"-"+h) / "runs"
         for b in ("knights", "crux", "erdos", "omega6"):
             for tag, scheme in [("ina","independent"), ("window","window")]:
                 roots[b + "_scale_" + tag] = scale / b / scheme
@@ -136,6 +137,9 @@ def append_ina(stats, roots):
             for p in (trial,d):
                 if (p/"gpu").exists():
                     assert int((p/"gpu").read_text().split()[0]) == expected
+            if (d/"config.json").exists():
+                cfg = json.loads((d/"config.json").read_text())["config"]
+                assert Path(cfg["policy"]["model"]).name == ("Qwen3-4B-Base" if h=="62920116" else "Qwen3-8B-Base")
         row = _formal(d, bench, scheme, now)
         if row:
             stats["runs"][key] = row
@@ -149,21 +153,20 @@ def append_ina(stats, roots):
             state = 4
         elif (trial / "config.json").exists():
             state = 6
+        elif "_scale_" in key and (root / "WAITING_MODEL").exists():
+            state = 7
         else:
             continue
         states[key] = state
     if h=="63490558":
-        for suffix,tag in (("field","q3"),("base_field","q3base"),("8b_field","q38base")):
-            order = ("crux","knights","erdos","omega6") if tag=="q38base" else ("knights","crux","erdos","omega6")
-            for gpu,bench in enumerate(order,0 if tag=="q38base" else 4):
+        for suffix,tag in (("field","q3"),("base_field","q3base")):
+            for gpu,bench in enumerate(("knights","crux","erdos","omega6"),4):
                 run=Path("/data/ningkong/gch")/("fieldA-"+tag+"-63490558")/"runs"/bench
                 d=run/"formal"
                 key=bench+"_"+suffix
                 if not (d/"config.json").exists():
                     if (run/"trial").resolve() in active:
                         states[key]=1
-                    elif (run/"trial/config.json").exists() and tag=="q38base":
-                        states[key]=6
                     continue
                 try:
                     assert int((d/"gpu").read_text().split()[0])==gpu
@@ -184,7 +187,7 @@ def field_row(d,bench,now,tag="q3"):
     cfg=json.loads((d/"config.json").read_text())
     assert cfg["name"]=="field-a-"+tag+"-"+bench+"-s17"
     assert cfg["run"]["question_budget"]==30000 and cfg["run"]["eval_limit"]==0
-    assert cfg["env"]["options"]["field_a"] and Path(cfg["policy"]["model"]).name=={"q38base":"Qwen3-8B-Base","q3base":"Qwen3-4B-Base","q3":"Qwen3-4B"}[tag]
+    assert cfg["env"]["options"]["field_a"] and Path(cfg["policy"]["model"]).name=={"q3base":"Qwen3-4B-Base","q3":"Qwen3-4B"}[tag]
     files=sorted((d/"rounds").glob("round-*.json"))
     if not files:
         return None

@@ -8,7 +8,8 @@ case "$bench" in crux|knights|erdos|omega6) ;; *) exit 2;; esac
 cd "$(dirname "$0")"
 model=$(realpath "$home/model")
 test -s "$model/model.safetensors.index.json"
-[[ $(basename "$model") == Qwen3-4B-Base ]]
+size=$(basename "$model")
+case "$size" in Qwen3-4B-Base|Qwen3-8B-Base) ;; *) exit 2;; esac
 scheme=$5
 case "$scheme" in independent|window) ;; *) exit 2;; esac
 cache=${RSI_NODE_CACHE:-/tmp/gch-rsi-cache-$UID}
@@ -21,7 +22,10 @@ if [[ ${RSI_SHARED_ONLY:-0} != 1 ]]; then
     export PYTHONPATH="$RSI_NODE_CACHE/overlay"
     unset PYTHONHOME
     test -x "$RSI_NODE_CACHE/azr/bin/python"
-    test -s "$RSI_NODE_CACHE/models/Qwen3-4B-Base/model.safetensors.index.json"
+    if [[ $size == Qwen3-8B-Base ]]; then
+        grep -Fxq 49e3418fbbbca6ecbdf9608b4d22e5a407081db4 "$RSI_NODE_CACHE/.rsi-8b-ready"
+    fi
+    test -s "$RSI_NODE_CACHE/models/$size/model.safetensors.index.json"
     test -s "$RSI_NODE_CACHE/data/geometry_polygon_color/test_out.jsonl"
 else
     exit 2
@@ -52,6 +56,6 @@ export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 VLLM_NO_USAGE_STATS=1 DO_NOT_TRAC
 export RSI_MAX_LORAS=3 RSI_TOKEN_ONLY=1 RSI_REUSE_BATCH=1
 echo $$ > "$out/train.pid"
 echo "$gpu $uuid" > "$out/gpu"
-export INA_FIELD=1 INA_MODEL="$RSI_NODE_CACHE/models/Qwen3-4B-Base" INA_BENCH="$bench" INA_SCHEME="$scheme"
+export INA_FIELD=1 INA_MODEL="$RSI_NODE_CACHE/models/$size" INA_BENCH="$bench" INA_SCHEME="$scheme"
 unset INA_GRPO_PATH INA_GRPO_SHA256 INA_TRIP_SOURCE
 exec python -u set_run.py "$mode" "$limit" "$out"

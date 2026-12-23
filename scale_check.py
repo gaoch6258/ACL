@@ -9,8 +9,10 @@ def check(d, bench, scheme):
     def read(name):
         return json.loads((d/name).read_text())
     cfg = read("config.json")["config"]
-    assert cfg["name"] == f"scale-{bench}-{scheme}-trial"
-    assert Path(cfg["policy"]["model"]).name == "Qwen3-4B-Base"
+    model = (d.parents[3]/"model").resolve(strict=True).name
+    tag = {"Qwen3-4B-Base":"scale", "Qwen3-8B-Base":"scale8"}[model]
+    assert cfg["name"] == f"{tag}-{bench}-{scheme}-trial"
+    assert Path(cfg["policy"]["model"]).name == model
     ck = d/"ckpt"
     name = latest(ck)
     assert sha(ck/name) == (ck/(name+".sha256")).read_text()
