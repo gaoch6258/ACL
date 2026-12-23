@@ -48,6 +48,13 @@ def main(argv=None):
     if cfg.env.options.get("field_a"):
         from field_env import ENVS
         from rsi.policy.vllm_qwen3 import register
+        if os.getenv("FIELD_EXPECTED_UUID"):
+            import torch
+            assert torch.cuda.device_count()==1
+            expected=os.environ["FIELD_EXPECTED_UUID"].lower().removeprefix("gpu-")
+            actual=str(torch.cuda.get_device_properties(0).uuid).lower().removeprefix("gpu-")
+            if actual!=expected:
+                raise RuntimeError(f"GPU mismatch: {actual} != {expected}")
         register()
         env=ENVS[cfg.env.name](cfg.env.family,cfg.env.data_dir)
         from rsi.policy.policy import FieldPolicy as Policy

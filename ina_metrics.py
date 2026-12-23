@@ -20,6 +20,8 @@ def _processes():
                 .strip("\0")
                 .split("\0")
             )
+            if "rsi.train.run" in argv and "env.options.field_a=true" in argv and "--out" in argv:
+                active.add(Path(argv[argv.index("--out")+1]).resolve())
             if (
                 len(argv) >= 5
                 and Path(argv[-4]).name in ("ina_run.py", "set_run.py")
@@ -140,6 +142,57 @@ def append_ina(stats, roots):
         else:
             continue
         states[key] = state
+    if h=="63490558":
+        for gpu,bench in enumerate(("knights","crux","erdos","omega6"),4):
+            run=Path("/data/ningkong/gch/fieldA-q3-63490558/runs")/bench
+            d=run/"formal"
+            key=bench+"_field"
+            if not (d/"config.json").exists():
+                if (run/"trial").resolve() in active:
+                    states[key]=1
+                continue
+            try:
+                assert int((d/"gpu").read_text().split()[0])==gpu
+                row=field_row(d,bench,now)
+            except (OSError,ValueError,AssertionError,KeyError):
+                row=None
+            if row:
+                stats["runs"][key]=row
+                states[key]=5 if row[7] else 3 if d.resolve() in active else 4
+            else:
+                states[key]=2 if d.resolve() in active else 4
     if states:
         stats["ina"] = states
     return stats
+
+
+def field_row(d,bench,now):
+    cfg=json.loads((d/"config.json").read_text())
+    assert cfg["name"]=="field-a-q3-"+bench+"-s17"
+    assert cfg["run"]["question_budget"]==30000 and cfg["run"]["eval_limit"]==0
+    assert cfg["env"]["options"]["field_a"] and Path(cfg["policy"]["model"]).name=="Qwen3-4B"
+    files=sorted((d/"rounds").glob("round-*.json"))
+    if not files:
+        return None
+    z=json.loads(files[-1].read_bytes())
+    q=z["questions"]
+    end=int(files[-1].stat().st_mtime)
+    for first in reversed(files):
+        if first.stat().st_mtime<=now-3600:
+            break
+    inc=q-json.loads(first.read_bytes())["questions"]
+    secs=max(0,now-int(first.stat().st_mtime))
+    sizes={"test_in":600,"test_out":300} if bench=="omega6" else {"test":{"knights":500,"crux":800,"erdos":296}[bench]}
+    hist={k:[] for k in sizes}
+    for f in sorted((d/"evaluated").glob("q*.done")):
+        at=int(f.stem[1:])
+        if at>q:
+            continue
+        data=json.loads(f.read_bytes())
+        for split,n in sizes.items():
+            assert data[split]["total"]==n
+            hist[split].append([at,data[split]["correct"]])
+    assert all(points and points[0][0]==0 for points in hist.values())
+    ck=d/"ckpt/LATEST"
+    latest=int(ck.read_text().strip().split("-")[1].split(".")[0]) if ck.exists() else None
+    return [z["round"],q,end,inc,secs,latest,None,int((d/"DONE").exists()),*hist.values()]
