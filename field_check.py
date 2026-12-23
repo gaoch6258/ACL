@@ -6,6 +6,7 @@ from field_budget import schedule, BANDS
 
 def verify(folder, bench):
     cfg=json.loads((folder/"config.json").read_text())
+    assert cfg["env"]["options"]["q3base"] and cfg["name"]=="field-a-q3base-"+bench+"-s17"
     assert cfg["env"]["options"]["field_a"] and cfg["env"]["name"]==bench
     assert cfg["policy"]["model"]==str((folder.parents[2]/"model").resolve())
     assert (folder/"evaluated/q000000.done").exists()

@@ -1,6 +1,6 @@
 # Direct with constrained autonomous generation
 
-Use Qwen/Qwen3-4B (post-trained model, revision 1cfa9a7208912126459214e8b04321603b3df60c), one independent rank-16 LoRA per benchmark. Run one GPU per replica. The proposer, solver and direct-answer probe share that replica. Standard chat prompts disable Qwen3's automatic thinking mode. The original Knights reasoning and direct-answer prefills remain in place. The original graders and inference limits remain in use.
+Use Qwen/Qwen3-4B-Base (pretrained model, revision 906bfd4b4dc7f14ee4320094d8b41684abff8539), one independent rank-16 LoRA per benchmark. Run one GPU per replica. The proposer, solver and direct-answer probe share that replica. Use the Base tokenizer template as supplied. Knights uses the q23 list prefill and stops at the closing answer tag. The probe requests immediate answers. No identity or solution is included in a prefix. The original graders and inference limits remain in use.
 
 ## What the environment controls
 

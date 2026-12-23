@@ -19,6 +19,7 @@ class Request:
     fixed_length: int | None = None        # restricted choice length
     greedy: bool = False
     sample_seed: int | None = None
+    answer_stop: bool = False
 
 
 @dataclass
@@ -73,7 +74,9 @@ class VLLMBackend(Backend):
         for i, r in enumerate(requests):
             kw = dict(n=r.n, max_tokens=r.max_tokens, stop_token_ids=self.eos_ids, skip_special_tokens=False,
                       seed=r.sample_seed if r.sample_seed is not None else hash((self.seed, self.calls, i)) & 0x7fffffff)
-            if self.token_only:
+            if r.answer_stop:
+                kw.update(stop=["</answer>"],include_stop_str_in_output=True)
+            elif self.token_only:
                 kw['detokenize'] = False
             if r.greedy:
                 kw.update(temperature=0.0)

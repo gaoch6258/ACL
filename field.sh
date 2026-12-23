@@ -8,6 +8,7 @@ case "$bench" in crux|knights|erdos|omega6) ;; *) exit 2;; esac
 cd "$(dirname "$0")"
 model=$(realpath "$home/model")
 test -s "$model/model.safetensors.index.json"
+[[ $(basename "$model") == Qwen3-4B-Base ]]
 test -e data/omega/test_in.jsonl
 out="$home/runs/$bench/$mode"
 args=()
@@ -18,7 +19,7 @@ case "$mode" in
    ;;
  formal)
    python field_check.py "$home/runs/$bench/trial" "$bench"
-   args+=(run.save_every=12 run.eval_limit=0 run.eval_every_questions=1024)
+   args+=(run.save_every=4 run.eval_limit=0 run.eval_every_questions=1024)
    ;;
  *) exit 2;;
 esac
@@ -43,7 +44,7 @@ export RSI_MAX_LORAS=1 RSI_TOKEN_ONLY=1 RSI_REUSE_BATCH=1
 echo $$ > "$out/train.pid"
 echo "$gpu $uuid" > "$out/gpu"
 exec python -u -m rsi.train.run --config configs/mt_o1_"$bench".yaml --out "$out" \
- "name=field-a-q3-$bench-s17" env.options.field_a=true "policy.model=$model" \
+ "name=field-a-q3base-$bench-s17" env.options.field_a=true env.options.q3base=true "policy.model=$model" \
  policy.gpu_memory_utilization=0.40 policy.train_token_budget=4096 policy.gradient_checkpointing=false \
  policy.dtype=bf16 policy.prefix_caching=true run.question_budget=30000 run.archive_evals=true \
  propose.problem_max_tokens=384 "${args[@]}"

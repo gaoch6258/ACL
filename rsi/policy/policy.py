@@ -79,6 +79,8 @@ class Policy:
                         sample_seed=g.sample_seed)
             if g.choice is not None:
                 r.allowed_ids, r.fixed_length = self.allowed(g.choice), g.choice.length
+            if getattr(self,"use_answer_stop",False) and g.prompt.endswith("<answer>\n(1)"):
+                r.answer_stop=True
             reqs.append(r)
         out = self.backend.generate(reqs) if reqs else []
         return [[(s.token_ids, self.decode(s.token_ids), s.truncated) for s in samples] for samples in out]

@@ -57,7 +57,12 @@ def main(argv=None):
                 raise RuntimeError(f"GPU mismatch: {actual} != {expected}")
         register()
         env=ENVS[cfg.env.name](cfg.env.family,cfg.env.data_dir)
-        from rsi.policy.policy import FieldPolicy as Policy
+        if cfg.env.options.get("q3base"):
+            from field_base import BasePolicy as Policy, BaseKnights
+            if cfg.env.name=="knights":
+                env=BaseKnights(cfg.env.family,cfg.env.data_dir)
+        else:
+            from rsi.policy.policy import FieldPolicy as Policy
     else:
         env = make_env(cfg.env.name, cfg.env.family, cfg.env.data_dir, **cfg.env.options)
     # Seed the trainable LoRA matrices before constructing the generation backend.
@@ -65,6 +70,8 @@ def main(argv=None):
     torch.manual_seed(cfg.run.seed)
     pcfg = cfg.policy
     policy = Policy(pcfg, seed=cfg.run.seed + comm.rank, learner=Learner(pcfg, cfg.propose.temperature))
+    if cfg.env.options.get("q3base"):
+        policy.backend.eos_ids=[151645,151643]
     trainer = Trainer(cfg, env, policy, comm, out)
     max_tokens = trainer.max_tokens
     splits = cfg.run.eval_splits or list(env.holdout_splits)
