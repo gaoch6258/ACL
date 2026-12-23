@@ -1,0 +1,125 @@
+"""Training-only constraints for four proposals. No test rows or solver scores."""
+from collections import Counter
+
+# Three complementary requirements; fourth slot stays open. The same plan is
+# used on both sides of an inspiration comparison, by all three agents.
+SLOTS = {
+    "gcd": ("short", "medium", "deep"),
+    "factors": ("distinct", "repeated", "many"),
+    "det": ("small", "middle", "large"),
+    "linear2": ("two", "three", "four"),
+    "polygon": ("fixed", "max", "count"),
+    "rank": ("dependent_small", "dependent_large", "full"),
+}
+HINT = {
+    "gcd": "Explore quotient chains of lengths 1-3, 4-6 and 7-15.",
+    "factors": "Explore distinct primes, repeated primes and at least four different primes.",
+    "det": "Explore 2-3, 4 and 5-6 dimensional matrices. Avoid trivial zero rows.",
+    "linear2": "Explore systems of size 2, 3 and 4. Couple the variables and vary signs.",
+    "rank": "Explore both full rank and rank deficiency. Design dependent square matrices of size "
+            "3-4 or 5-6 by combining independent rows with signed coefficients. Avoid zero rows.",
+    "polygon": 'Explore ["max",pattern], ["fixed",pattern,nonzero shift] and ["count",pattern with unknowns]. '
+               'Vary length and symmetry. Use both red and blue.',
+}
+
+
+def matches(band, obj, task):
+    """Classify actual compiled content, regardless of model output syntax."""
+    if band == "rank":
+        n, m, k = len(obj), len(obj[0]), int(task.gold)
+        if k == min(n, m):
+            return "full"
+        if n == m and n >= 3 and k >= 1 and all(map(any, obj)) and all(map(any, zip(*obj))):
+            return "dependent_small" if n <= 4 else "dependent_large"
+    elif band == "polygon":
+        if obj[0] == "fixed" and obj[2] == 0 or obj[0] == "count" and "?" not in obj[1]:
+            return None
+        return obj[0]
+    elif band == "gcd":
+        return "short" if len(obj[1]) <= 3 else "medium" if len(obj[1]) <= 6 else "deep"
+    elif band == "factors":
+        return "many" if len(set(obj)) >= 4 else "distinct" if len(set(obj)) == len(obj) else "repeated"
+    elif band == "det":
+        return "small" if len(obj) < 4 else "middle" if len(obj) == 4 else "large"
+    elif band == "linear2":
+        return ("two", "three", "four")[len(obj[0])-2]
+
+
+def language(band, slot):
+    if band == "rank" and slot.startswith("dependent"):
+        base = 3 if slot.endswith("small") else 5
+        return 40, (f"Construct a dependent square matrix. First digit parity picks size {base} or {base+1}. "
+                    "Second digit mod (size-1) plus one picks the number k of basis rows. Next two digits "
+                    "rotate rows and columns. Write k basis rows then coefficients for each dependent row, "
+                    "each digit minus 5 (coefficients clipped at -4). Each dependent row is a linear combination of the basis. Pad with zeros.")
+    if band == "rank":
+        return 38, ("Full rank. First two digits mod 5 plus 2 choose dimensions. Write entries in row order "
+                    "(digit minus 5). Pad with zeros.")
+    if band == "polygon":
+        return 18, (f"Design a {slot} polygon. First two digits modulo 11 plus 4 give size n. "
+                    "Next two select nonzero shift modulo n-1 plus one for fixed. Next n digits set colors "
+                    "even red, odd blue. For count use digit 9 for 1-8 unknowns. Pad with zeros.")
+    if band == "gcd":
+        return 20, ("First four digits plus one set the gcd. Next digit selects quotient chain length in "
+                    + {"short":"1-3","medium":"4-6","deep":"7-15"}[slot] +
+                    ". Use digits modulo 3 plus one for quotients, increase the last by one. Pad with zeros.")
+    if band == "factors":
+        return 7, ("Pick primes by zero-based index in 2,3,5,7,11,13,17,19,23,29. "
+                   "Pop primes by index modulo remaining length. First digit parity adjusts length. "
+                   + {"distinct":"Choose 2 or 3 primes.", "many":"Choose 4 or 5 primes.",
+                      "repeated":"Choose 2 or 3 primes. Last digit selects which to repeat."}[slot])
+    if band == "linear2":
+        n = ("two", "three", "four").index(slot)+2
+        return n*n+n, f"Size {n}. Write invertible coefficients row by row then solution. Each digit minus 5."
+    return 37, ("Write a square matrix of size " + {"small":"2 or 3","middle":"4","large":"5 or 6"}[slot]
+                + ". First digit parity chooses size if variable. Write entries row by row, digit minus 5. Pad with zeros.")
+
+
+def decode(band, slot, text):
+    if len(text) != language(band, slot)[0] or not text.isascii() or not text.isdigit():
+        raise ValueError("coverage code")
+    d = list(map(int, text))
+    def matrix(start, rows, cols):
+        return [[d[start+i*cols+j]-5 for j in range(cols)] for i in range(rows)]
+    if band == "rank":
+        if slot == "full":
+            return matrix(2, 2+d[0]%5, 2+d[1]%5)
+        n = (3 if slot.endswith("small") else 5)+d[0]%2
+        k = 1+d[1]%(n-1)
+        a = matrix(4, k, n)
+        c = matrix(4+k*n, n-k, k)
+        # Bound coefficients so every dot product is within the compiler's limits.
+        a += [[sum(max(-4,w)*v for w,v in zip(row,col)) for col in zip(*a)] for row in c]
+        return [[a[(i+d[2])%n][(j+d[3])%n] for j in range(n)] for i in range(n)]
+    if band == "polygon":
+        n = 4+int(text[:2])%11
+        s = ''.join('?' if v==9 and slot=="count" else 'RB'[v%2] for v in d[4:4+n])
+        return [slot,s]+([1+int(text[2:4])%(n-1)] if slot=="fixed" else [])
+    if band == "gcd":
+        lo, width = {"short":(1,3), "medium":(4,3), "deep":(7,9)}[slot]
+        qs = [1+v%3 for v in d[5:5+lo+d[4]%width]]
+        qs[-1] += 1
+        return [1+int(text[:4]),qs]
+    if band == "factors":
+        n = (4 if slot=="many" else 2)+d[0]%2
+        primes = [2,3,5,7,11,13,17,19,23,29]
+        out = [primes.pop(x%len(primes)) for x in d[1:1+n]]
+        return out+([out[d[-1]%n]] if slot=="repeated" else [])
+    if band == "linear2":
+        n = ("two","three","four").index(slot)+2
+        return [matrix(0,n,n),[x-5 for x in d[-n:]]]
+    n = {"small":2+d[0]%2,"middle":4,"large":5+d[0]%2}[slot]
+    return matrix(1,n,n)
+
+
+def summarize(band, rows):
+    counts = Counter()
+    for row in rows:
+        x = row["obj"][1]
+        label = matches(band, x, row["task"]) or "other"
+        counts[label] += 1
+        if band == "rank":
+            counts[f"shape{len(x)}x{len(x[0])}_rank{int(row['task'].gold)}"] += 1
+        if band == "polygon":
+            counts[f"{x[0]}_n{len(x[1])}_unknown{x[1].count('?')}"] += 1
+    return dict(counts)

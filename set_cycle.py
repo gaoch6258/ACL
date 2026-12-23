@@ -413,12 +413,17 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory, *, scoped=Fal
         ss = t["sig"]
         memory.add(topic, (ss[0], ss[1]), (topic, ss[2]), t["obj"], t["hits"], r)
     assert all(abs(sum(s.weight for s in g) - 1) < 1e-6 for g in samples)
+    coverage = {}
+    if scoped and e.name == "omega6":
+        import omega_coverage
+        coverage = omega_coverage.summarize(band, new)
+        assert all(coverage.get(k,0) >= len(recs) for k in omega_coverage.SLOTS[band])
     fail = sum(reasons.values())
     return samples, dict(
         unique=count,
         solver_samples=count * 8,
         mode=mode,
-        band=band, channels=dict(channels),
+        band=band, coverage=coverage, channels=dict(channels),
         proposals=(channels["json_draws"] + channels["digits_draws"]) if scoped else len(new)+fail,
         invalid=fail,
         reasons=dict(reasons),

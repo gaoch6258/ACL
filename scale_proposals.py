@@ -1,6 +1,7 @@
 """Macro-constrained INA. Both spellings condition on the same solve evidence."""
 from collections import Counter
 import json
+import omega_coverage as cov
 
 from field_env import make_root, build as validate
 from field_syntax import compact, normalize, language
@@ -10,15 +11,17 @@ from rsi.policy.policy import Gen
 from rsi.core.types import Choice
 
 
-def request(policy, b, root, numeric, n):
+def request(policy, b, root, numeric, n, slot=None):
     prefix = ""
     if numeric:
-        width, spec = language(root.meta["band"])
+        width, spec = (cov.language(root.meta["band"], slot) if slot and slot != "open" else language(root.meta["band"]))
         task = f"{spec} Create a fresh exercise. Output exactly {width} digits."
         choice = Choice(tuple("0123456789"), width)
     else:
         width, choice = 384, None
         task = root.instruction
+        if slot is not None:
+            task += " " + cov.HINT[root.meta["band"]] + " Make one exercise."
         prefix = root.meta["prefill"]
     for detail in (3, 1, 0):
         evidence = []
@@ -49,7 +52,10 @@ def fill(policy, e, mode, band, agent, batches, reasons, stats):
         demo = [band, demo]
     if e.name == "erdos":
         demo = dict(demo, query=band[0])
+    p0 = e.name == "omega6"
     for b in batches:
+        if p0:
+            b["needs"] = [*cov.SLOTS[band], "open"]
         b["anchors"].append(dict(obj=demo, sig=signature(e.name, demo)))
         b["rejected"] = Counter()
     for attempt in range(12):
@@ -59,8 +65,13 @@ def fill(policy, e, mode, band, agent, batches, reasons, stats):
         numeric = attempt >= 2
         channel = "digits" if numeric else "json"
         n = 8 if not numeric else 16 if attempt == 2 else 32
-        gens = [request(policy, b, root, numeric, n) for b in jobs]
-        for b, g, draws in zip(jobs, gens, policy.generate(gens), strict=True):
+        if numeric and p0:
+            jobs = [(b, key) for b in jobs for key in b["needs"]]
+            n = 4 if attempt == 2 else 12
+        else:
+            jobs = [(b, "open" if p0 else None) for b in jobs]
+        gens = [request(policy, b, root, numeric, n, slot) for b, slot in jobs]
+        for (b, slot), g, draws in zip(jobs, gens, policy.generate(gens), strict=True):
             pid = policy.encode(g.prompt)
             allowed = policy.allowed(g.choice) if numeric else None
             for ids, text, trunc in draws:
@@ -68,8 +79,12 @@ def fill(policy, e, mode, band, agent, batches, reasons, stats):
                     raise RuntimeError("empty proposal")
                 stats[channel+"_draws"] += 1
                 seq = (pid, ids, allowed)
+                if numeric and p0 and slot not in b["needs"]:
+                    stats["digits_surplus"] += 1
+                    continue
                 try:
-                    data = (compact(band, text) if numeric else
+                    data = (cov.decode(band,slot,text) if numeric and p0 and slot!="open" else
+                            compact(band, text) if numeric else
                             json.loads(root.meta["prefill"] + text.strip()))
                     obj = normalize(band, data)
                     validate(e, root, json.dumps(obj))
@@ -93,6 +108,15 @@ def fill(policy, e, mode, band, agent, batches, reasons, stats):
                 if len(b["items"]) >= 4:
                     stats[channel+"_surplus"] += 1
                     continue
+                if p0:
+                    label = cov.matches(band, t["obj"][1], t["task"])
+                    target = slot if numeric else label if label in b["needs"] else "open"
+                    if target not in b["needs"] or (target != "open" and label != target):
+                        # Well-formed but out of quota: never assign an invalidity penalty.
+                        stats[channel+"_offslot"] += 1
+                        continue
+                    b["needs"].remove(target)
+                    stats["slot_"+target] += 1
                 sim = [sims(e.name, t, x) for x in b["anchors"]]
                 dup = any(sims(e.name, t, x)[2] or t["key"] == x["key"] for x in b["items"])
                 t.update(author=agent, seq=seq, copy=dup or any(z[2] for z in sim),

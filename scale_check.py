@@ -24,6 +24,15 @@ def check(d, bench, scheme):
     evals = [json.loads(s) for s in (d/"evals.jsonl").read_text().splitlines()]
     assert evals[0]["questions"] == 0 and evals[-1]["round"] == n
     assert set(evals[-1]["agents"]) == set("ABC")
+    if bench == "omega6":
+        from omega_coverage import SLOTS
+        assert n >= 6 and {x["band"] for x in rows} == set(SLOTS)
+        for z in rows:
+            groups = len(z["sets"])
+            for slot in (*SLOTS[z["band"]], "open"):
+                assert z["channels"]["slot_"+slot] == groups
+                if slot != "open":
+                    assert z["coverage"][slot] >= groups
     signal = [[0.,0.] for _ in range(3)]
     seconds = 0.
     for r,z in enumerate(rows, 1):
