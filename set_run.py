@@ -114,6 +114,13 @@ class Router:
 
 
 def main():
+    scoped = os.getenv("INA_FIELD") == "1"
+    if scoped:
+        from rsi.policy.vllm_qwen3 import register
+        from field_base import BasePolicy, BaseKnights
+        from rsi.train.local_ckpt import LocalMirror
+        cache = Path(os.environ["RSI_NODE_CACHE"])
+        register()
     stage, limit, path = sys.argv[1:]
     limit = int(limit)
     out = Path(path)
@@ -129,20 +136,20 @@ def main():
     frontier = None
     comm = Comm()
     assert comm.world == 1 and torch.cuda.device_count() == 1
-    expected = os.environ["INA_EXPECTED_UUID"].removeprefix("GPU-")
+    expected = os.environ["INA_EXPECTED_UUID"].removeprefix("GPU-").lower()
     assert (
-        str(torch.cuda.get_device_properties(0).uuid).removeprefix("GPU-") == expected
+        str(torch.cuda.get_device_properties(0).uuid).removeprefix("GPU-").lower() == expected
     )
     formal = stage == "formal"
     assert (formal and not limit) or (not formal and limit > 0)
     cfg = load(
         f"configs/mt_o1_{bench}.yaml",
         [
-            "name=set-" + bench + "-" + scheme + "-" + stage,
+            ("name=scale-" if scoped else "name=set-") + bench + "-" + scheme + "-" + stage,
             "policy.model=" + str(Path(os.environ["INA_MODEL"]).resolve()),
             "solve.probes=[]",
             "policy.updates_per_round=1",
-            "policy.train_token_budget=6144",
+            "policy.train_token_budget=4096" if scoped else "policy.train_token_budget=6144",
             "policy.dtype=bf16",
             "policy.sleep_between_phases=false",
             "policy.gpu_memory_utilization=0.41",
@@ -152,13 +159,17 @@ def main():
             f"run.question_budget={budget}",
             "run.seed=17",
             "run.eval_every_questions=1024",
-            "run.save_every=" + ("12" if formal else "2"),
+            "run.save_every=" + ("4" if formal and scoped else "12" if formal else "2"),
             "run.eval_limit=" + ("0" if formal else "8"),
         ],
     )
     pc = cfg.policy
     assert pc.role_balance and (pc.lora_rank, pc.lora_alpha) == (16, 32)
-    env = tasks.create(bench, cfg.env.data_dir)
+    data = str(cache / cfg.env.data_dir) if scoped else cfg.env.data_dir
+    env = BaseKnights(data_dir=data) if scoped and bench == "knights" else tasks.create(bench, data)
+    if scoped:
+        assert pc.model == str(cache / "models/Qwen3-4B-Base")
+        print("INA_LOCAL", pc.model, data, sys.executable, flush=True)
     if window:
         frontier = make_initial(env)
     sizes = tasks.SIZES[bench]
@@ -190,6 +201,9 @@ def main():
             Path(cycle.__code__.co_filename).read_bytes()
         ).hexdigest(),
     )
+    if scoped:
+        for f in ("scale_proposals.py","field_syntax.py","field_env.py","field_base.py","field_budget.py"):
+            meta["sources"][f] = hashlib.sha256(Path(f).read_bytes()).hexdigest()
     parent = set_p0.lineage(meta, bench, scheme)
     offset = meta.get("continuation", {}).get("round", 0)
     warm = meta.get("initialization")
@@ -203,15 +217,18 @@ def main():
         else:
             atomic(out / "config.json", meta)
     group = actors(cfg)
-    policy = Policy(pc, seed=17 + comm.rank, learner=group[0])
+    policy = (BasePolicy if scoped else Policy)(pc, seed=17 + comm.rank, learner=group[0])
+    if scoped:
+        policy.backend.eos_ids = [151645, 151643]
+        mirror = LocalMirror(out, cache/"ckpt", 3)
     router = Router(group, policy, comm)
     r = q = 0
     history = []
     pending = True
-    resume = comm.broadcast(latest.read_text().strip() if latest.exists() else None)
+    resume = mirror.resume_path() if scoped else comm.broadcast(latest.read_text().strip() if latest.exists() else None)
     if resume or parent:
         if resume:
-            state = torch.load(ck / resume, map_location="cpu", weights_only=False)
+            state = torch.load(resume if scoped else ck / resume, map_location="cpu", weights_only=False)
             assert state["meta"] == meta
         else:
             state = set_p0.restore_trip(parent, meta, out)
@@ -265,6 +282,8 @@ def main():
     initial = check()
     if resume or parent:
         assert initial == saved_digests
+        if scoped:
+            atomic(out / "resume.json", dict(round=r, questions=q, digests=initial))
     elif warm:
         assert initial == [expected_digest] * 3
     router.publish(r)
@@ -296,32 +315,22 @@ def main():
                 dict(adapter=b.adapter_state(), optimizer=b.opt.state_dict())
                 for b in group
             ]
-            atomic(
-                ck / name,
-                dict(
-                    meta=meta,
-                    actors=data,
-                    frontier=frontier,
-                    memory=memory,
-                    stale=stale,
-                    rng=rng,
-                    round=r,
-                    questions=q,
-                    version=r,
-                    evals=history,
-                    pending=pending,
-                    digests=dig,
-                ),
-                True,
-            )
-            atomic(latest, name)
-            for f in sorted(ck.glob("round-*.pt"))[:-3]:
-                f.unlink()
+            state = dict(meta=meta,actors=data,frontier=frontier,memory=memory,stale=stale,
+                         rng=rng,round=r,questions=q,version=r,evals=history,pending=pending,digests=dig)
+            if scoped:
+                mirror.save(name, state)
+            else:
+                atomic(ck / name, state, True)
+                atomic(latest, name)
+                for f in sorted(ck.glob("round-*.pt"))[:-3]:
+                    f.unlink()
             print("INA_SAVE", r, q, [z["calls"] for z in rng], pending, flush=True)
         comm.barrier()
 
     def assess():
         nonlocal pending
+        if scoped:
+            mirror.flush()
         before = router.counts()
         scores = {}
         for i, label in enumerate("ABC" if r else "A"):
@@ -380,7 +389,7 @@ def main():
             break
         tic = time.monotonic()
         args = (policy, env, comm, r + 1, router.select, budget - q)
-        samples, stats = cycle(*args, frontier, memory)
+        samples, stats = cycle(*args, frontier, memory, scoped=scoped)
         frontier = stats["next_frontier"]
         n = stats["unique"]
         assert (
@@ -466,6 +475,8 @@ def main():
         if halted:
             break
     comm.barrier()
+    if scoped:
+        mirror.close()
     policy.close()
     if q == budget and comm.is_main:
         atomic(out / "DONE", dict(round=r, questions=q))

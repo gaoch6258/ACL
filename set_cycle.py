@@ -50,14 +50,23 @@ def token_text(policy, tok):
     return policy.decode([tok])
 
 
-def cycle(policy, e, comm, r, select, remaining, frontier, memory):
+def cycle(policy, e, comm, r, select, remaining, frontier, memory, *, scoped=False):
     window = frontier is not None
     mode = mode_at(e, r)
     following = mode_at(e, r + 1)
+    channels = Counter()
+    band = None
+    if scoped:
+        from field_budget import BANDS
+        from scale_proposals import fill
+        bands = BANDS[e.name]
+        band = bands[(r-1) % len(bands)]
+        mode = "code_o" if e.name == "crux" else band if e.name == "omega6" else e.name
+    topic = (mode, band) if scoped else mode
     count = plan(window, r) - plan(window, r - 1)
     assert 0 < count <= remaining and comm.world == 1
     rng = random.Random(f"set-17-{r}")
-    hist = [memory.refs(mode, rng) for _ in range(len(frontier) if window else 1)]
+    hist = [memory.refs(topic, rng) for _ in range(len(frontier) if window else 1)]
     recs = []
     seen = []
     samples = [[] for _ in AG]
@@ -122,6 +131,8 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory):
                 if e.name == "omega6"
                 else [SEED[e.name]]
             )
+            if scoped:
+                examples = []
             anchors += [dict(obj=o, sig=signature(e.name, o)) for o in examples]
             b = dict(
                 i=agent,
@@ -135,7 +146,9 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory):
             )
             batches.append(b)
             recs.append(b)
-        for attempt in range(12):
+        if scoped:
+            fill(policy, e, mode, band, agent, batches, reasons, channels)
+        for attempt in range(0 if scoped else 12):
             short_trip = e.name == "trip" and attempt >= (3 if window else 1)
             coded = short_trip and not window and attempt >= 3
             choice = Choice(tuple("234567"), 6) if coded else None
@@ -368,7 +381,9 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory):
                 slot=j,
                 prior=[x["key"] for x in b["prior"]],
                 refs=b["refs"],
-                invalid=len(reject),
+                invalid=sum(b["rejected"].values()) if scoped else len(reject),
+                trained_rejects=len(reject),
+                future=[x.get("future", 0.) for x in rows],
                 items=[
                     {
                         k: x[k]
@@ -396,14 +411,15 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory):
     new = [t for t in seen if t["author"] is not None]
     for t in new:
         ss = t["sig"]
-        memory.add(mode, (ss[0], ss[1]), (mode, ss[2]), t["obj"], t["hits"], r)
+        memory.add(topic, (ss[0], ss[1]), (topic, ss[2]), t["obj"], t["hits"], r)
     assert all(abs(sum(s.weight for s in g) - 1) < 1e-6 for g in samples)
     fail = sum(reasons.values())
     return samples, dict(
         unique=count,
         solver_samples=count * 8,
         mode=mode,
-        proposals=len(new) + fail,
+        band=band, channels=dict(channels),
+        proposals=(channels["json_draws"] + channels["digits_draws"]) if scoped else len(new)+fail,
         invalid=fail,
         reasons=dict(reasons),
         induction=dict(diag),
