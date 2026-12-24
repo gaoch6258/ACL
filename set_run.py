@@ -114,6 +114,7 @@ class Router:
 
 
 def main():
+    import ancestor
     scoped = os.getenv("INA_FIELD") == "1"
     if scoped:
         from rsi.policy.vllm_qwen3 import register
@@ -146,7 +147,7 @@ def main():
     cfg = load(
         f"configs/mt_o1_{bench}.yaml",
         [
-            ("name=scale8-" if large else "name=scale-" if scoped else "name=set-") + bench + "-" + scheme + "-" + stage,
+            "name=memory-" + ancestor.variant() + "-" + bench + "-" + scheme + "-" + stage,
             "policy.model=" + str(Path(os.environ["INA_MODEL"]).resolve()),
             "solve.probes=[]",
             "policy.updates_per_round=1",
@@ -205,7 +206,6 @@ def main():
     if scoped:
         for f in ("omega_coverage.py","scale_proposals.py","field_syntax.py","field_env.py","field_base.py","field_budget.py"):
             meta["sources"][f] = hashlib.sha256(Path(f).read_bytes()).hexdigest()
-    import ancestor
     assert scoped and bench=="knights" and window and not large
     meta["ancestor"]=ancestor.variant()
     meta["sources"]["ancestor.py"]=hashlib.sha256(Path("ancestor.py").read_bytes()).hexdigest()

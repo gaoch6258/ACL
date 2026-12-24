@@ -10,10 +10,11 @@ def check(d, bench, scheme):
         return json.loads((d/name).read_text())
     cfg = read("config.json")["config"]
     model = (d.parents[3]/"model").resolve(strict=True).name
-    tag = {"Qwen3-4B-Base":"scale", "Qwen3-8B-Base":"scale8"}[model]
+    import ancestor
+    assert (model,bench,scheme)==("Qwen3-4B-Base","knights","window")
+    tag = "memory-"+ancestor.variant()
     assert cfg["name"] == f"{tag}-{bench}-{scheme}-trial"
     assert Path(cfg["policy"]["model"]).name == model
-    import ancestor
     arm=ancestor.variant()
     assert read("config.json")["ancestor"]==arm
     assert read("config.json")["sources"]["ancestor.py"]==sha(Path("ancestor.py"))
