@@ -40,6 +40,20 @@ def check(out,bench,arm):
                 if norm>0:
                     roles.add(role)
     assert roles=={"inspire","answer","problem"},roles
+    c=[row["channels"] for row in rows]
+    assert all(math.isfinite(d) for row in rows for d in row["future"])
+    assert all(len(row["ranks"][0]["updates"])==3 for row in rows)
+    assert all(any(row["ranks"][0]["updates"][i]["norm"]>0 for row in rows) for i in range(3))
+    if arm=="V1":assert c[2]["decisions"]==12
+    if arm in ("V3","V5"):
+        assert all(sum(v for k,v in a.items() if k.startswith("mask_"))==48 for a in c)
+    if arm=="V5":
+        assert all(a["consensus_half"]+a["consensus_full"]==480 for a in c)
+        assert any(a["consensus_full"] and a["consensus_half"] for a in c)
+    if arm=="V7":
+        assert all(a["held"]==12 and a["probe_sec"]>0 for a in c[1:])
+        assert any(a.get("paired",0)>0 for a in c),"no mixed transfer pairs"
+        assert any(t.get("paired") and abs(t["future"])>0 for row in rows for b in row["sets"] for t in b["items"])
     evaluations=[json.loads(x) for x in (out/"evals.jsonl").read_text().splitlines()]
     assert [x["questions"] for x in evaluations]==[0,180]
     assert all(x["eval_preemptions"]==0 and x["eval_max_seqs"]==24 for x in evaluations)

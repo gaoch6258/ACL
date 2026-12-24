@@ -40,6 +40,8 @@ def request(policy, b, root, numeric, n, slot=None):
             evidence.append(row)
         history = [dict(problem=x["obj"], correct_out_of_8=x["hits"]) for x in b["refs"][:detail+1 if detail else 0]]
         msg = b.get("goal", GOAL) + "\n"
+        if "ancestor" in b:
+            msg += "Evolve this selected ancestor. Change the reasoning, do not copy. " + json.dumps(b["ancestor"],separators=(",",":")) + "\n"
         if "draft" in b:
             msg += ("Revise your draft into one new exercise. Retain the underlying skill, change the reasoning. Draft: "
                     + json.dumps(b["draft"],separators=(",",":")) + "\n")
@@ -53,7 +55,7 @@ def request(policy, b, root, numeric, n, slot=None):
         prompt = policy.render([dict(role="user", content=msg)]) + prefix
         if len(policy.encode(prompt)) + width <= 4096:
             return Gen(prompt, n, width, choice, 0.8)
-    if "draft" not in b and isinstance(root.meta["band"], tuple) and root.meta["band"][0] in ("diameter","components","triangles"):
+    if "ancestor" not in b and "draft" not in b and isinstance(root.meta["band"], tuple) and root.meta["band"][0] in ("diameter","components","triangles"):
         # Never refer to an invisible parent. Only parent 0 is retained in a short request.
         evidence=evidence[:1]
         msg=GOAL+"\nYour attempts (only parent 0 available): "+json.dumps(evidence,separators=(",",":"))+"\n"+task
@@ -93,6 +95,8 @@ def fill(policy, e, mode, band, agent, batches, reasons, stats):
         for (b, slot), g, draws in zip(jobs, gens, policy.generate(gens), strict=True):
             pid = policy.encode(g.prompt)
             allowed = policy.allowed(g.choice) if numeric else None
+            b["attempt"]=attempt
+            candidates=[]
             for ids, text, trunc in draws:
                 if not ids:
                     raise RuntimeError("empty proposal")
@@ -142,18 +146,36 @@ def fill(policy, e, mode, band, agent, batches, reasons, stats):
                         stats[channel+"_offslot"] += 1
                         continue
                     t["target"] = target
-                    b["needs"].remove(target)
-                    stats["slot_"+target] += 1
-                sim = [sims(e.name, t, x) for x in b["anchors"]]
-                dup = any(sims(e.name, t, x)[2] or t["key"] == x["key"] for x in b["items"])
-                t.update(author=agent, seq=seq, copy=dup or any(z[2] for z in sim),
-                         valid=True, reference_similarity=max((z[1] for z in sim),default=0.0),
-                         attempt=attempt, neighbors=[], dup=dup)
-                if e.name=="erdos":
-                    edit="parent" in (json.loads(root.meta["prefill"]+text.strip()) if not numeric else {})
-                    stats["edited" if edit else "fresh"]+=1
-                    if edit:
-                        ref=b["prior"][json.loads(root.meta["prefill"]+text.strip())["parent"]]
-                        stats["answer_changed" if ref["task"].gold!=t["task"].gold else "answer_preserved"]+=1
-                b["items"].append(t)
-                stats[channel+"_accepted"] += 1
+                if "avoid" in b:
+                    from seven import motifs
+                    candidates.append((b["avoid"] in motifs(e.name,t["obj"]),t,seq,text))
+                    continue
+                accept(b,t,seq,text,agent,e,p0,stats,channel,numeric,root)
+            if candidates:
+                hit,t,seq,text=min(candidates,key=lambda z:z[0])
+                outcome="fallback" if hit else "switched" if candidates[0][0] else "clear"
+                t.update(mask=b["avoid"],mask_result=outcome)
+                stats["mask_"+outcome]+=1
+                stats[channel+"_surplus"]+=len(candidates)-1
+                accept(b,t,seq,text,agent,e,p0,stats,channel,numeric,root)
+
+
+def accept(b,t,seq,text,agent,e,p0,stats,channel,numeric,root):
+    attempt=b["attempt"]
+    if p0:
+        target=t["target"]
+        b["needs"].remove(target)
+        stats["slot_"+target] += 1
+    sim = [sims(e.name, t, x) for x in b["anchors"]]
+    dup = any(sims(e.name, t, x)[2] or t["key"] == x["key"] for x in b["items"])
+    t.update(author=agent, seq=seq, copy=dup or any(z[2] for z in sim),
+             valid=True, reference_similarity=max((z[1] for z in sim),default=0.0),
+             attempt=attempt, neighbors=[], dup=dup)
+    if e.name=="erdos":
+        edit="parent" in (json.loads(root.meta["prefill"]+text.strip()) if not numeric else {})
+        stats["edited" if edit else "fresh"]+=1
+        if edit:
+            ref=b["prior"][json.loads(root.meta["prefill"]+text.strip())["parent"]]
+            stats["answer_changed" if ref["task"].gold!=t["task"].gold else "answer_preserved"]+=1
+    b["items"].append(t)
+    stats[channel+"_accepted"] += 1

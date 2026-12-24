@@ -13,9 +13,8 @@ from set_env import signature, sims
 from set_prompts import GOAL
 
 # cross, reasoning gap, dedicated adapters
-ARMS = dict(V1=(False,False,False), V2=(True,False,False),
-            V3=(False,True,False), V4=(True,True,False),
-            V5=(True,True,True), V6=(True,False,True))
+import seven
+ARMS = {f"V{i}":(True,i==4,i in (6,7)) for i in range(1,8)}
 ROLES = ("inspire","problem","answer")
 GAP_GOAL = ("Design varied exercises with partial success among eight attempts. "
             "For these exercises quality is accuracy with normal solving minus accuracy "
@@ -24,11 +23,18 @@ GAP_GOAL = ("Design varied exercises with partial success among eight attempts. 
 AG = range(3)
 
 
-def cycle(policy,e,comm,r,select,remaining,memory,arm):
+def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None):
     cross,gap,special = ARMS[arm]
     assert comm.world == 1 and remaining >= 60
     bands = BANDS[e.name]
     band = bands[(r-1)%len(bands)]
+    if trial and arm=="V1" and r==3:
+        band=bands[0]  # exercise inherited parent on a resumed process
+    aux=random.Random(f"seven-17-{r}")
+    probe_round=arm=="V7" and (r>=2 if trial else
+        (r-1)%4==random.Random(f"probe-17-{(r-1)//4}").randrange(4))
+    hold=[aux.randrange(4) for _ in AG] if probe_round else [-1]*3
+    held=[]
     mode = "code_o" if e.name=="crux" else band if e.name=="omega6" else e.name
     topic = (mode,band)
     rng = random.Random(f"set-17-{r}")
@@ -58,23 +64,37 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm):
         requests = [Gen(policy.render(t["prompt"]),8,e.solver_max_tokens) for t in ts]
         def grade(t,s,probe=False):
             try:
-                return int((e.grade_probe(t["task"],s,"direct") if probe else e.grade(t["task"],s)).correct)
+                g=e.grade_probe(t["task"],s,"direct") if probe else e.grade(t["task"],s)
+                return int(g.correct) if probe else (int(g.correct),g.answer_key)
             except (TypeError,ValueError,OverflowError,RecursionError):
-                return 0
+                return 0 if probe else (0,None)
         for t,g,ans in zip(ts,requests,policy.generate(requests),strict=True):
             assert len(ans)==8 and "solver" not in t
-            vs = [grade(t,s) for _,s,_ in ans]
+            vs,keys=zip(*(grade(t,s) for _,s,_ in ans))
+            weights=[1.]*8
+            if arm=="V5":
+                weights=seven.weights([None if a[2] else key for a,key in zip(ans,keys)],aux)
+                t["weights"]=weights
+                channels["consensus_full"]+=weights.count(1.)
+                channels["consensus_half"]+=weights.count(.5)
+            probe_rows=[]
             h=sum(vs)
             p=h/8
             sd=math.sqrt(8*p*(1-p)/7)
             exp=Counter()
-            for (ids,s,_),v in zip(ans,vs,strict=True):
+            for (ids,s,_),v,w in zip(ans,vs,weights,strict=True):
                 assert ids
                 x=last_tag(s) or (s.strip().splitlines() or [""])[-1]
                 exp[(x[:64].replace("<","[").replace(">","]"),v)]+=1
                 if learn:
-                    samples[i].append(TrainSample(policy.encode(g.prompt),ids,(v-p)/(sd+1e-4),
-                                                   1/(8*(48 if special else 20)),None,"answer"))
+                    row=TrainSample(policy.encode(g.prompt),ids,(v-p)/(sd+1e-4),
+                                    w/(8*(48 if special else 20)),None,"answer")
+                    if t.get("held"):
+                        probe_rows.append((row,v))
+                    else:
+                        samples[i].append(row)
+            if probe_rows:
+                held.append((t,probe_rows))
             t.update(hits=h,solver=i,raw_q=quality(h),utility=0. if gap else quality(h),
                      direct_hits=None,truncated=sum(a[2] for a in ans),
                      experience=[[x,bool(v),n] for (x,v),n in exp.most_common()])
@@ -102,7 +122,32 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm):
     else:
         drafts=first
         for i,b in enumerate(first):
-            propose(i,[b])
+            if arm!="V1":
+                propose(i,[b])
+                continue
+            select(i)
+            choices=seven.choose(policy,b["refs"])
+            cells=[]
+            for j,(ref,action) in enumerate(choices):
+                cell=batch(i,i)
+                cell.update(width=1,refs=[])
+                if ref:cell["ancestor"]=ref["obj"]
+                if e.name=="omega6":
+                    import omega_coverage as cov
+                    cell["target"]=(*cov.SLOTS[band],"open")[j]
+                cells.append(cell)
+            propose(i,cells)
+            for j,(cell,(ref,action)) in enumerate(zip(cells,choices,strict=True)):
+                t,=cell["items"]
+                t.update(line=f"{r}-{i}-{j}",parent=ref["line"] if ref else None,
+                         depth=ref["depth"]+1 if ref else 0,action=action)
+                if action:channels["decisions"]+=1
+                if ref:channels["inherited"]+=1
+                if any(sims(e.name,t,v)[2] or t["key"]==v["key"] for v in b["items"]):
+                    t.update(copy=True,dup=True)
+                b["items"].append(t)
+                b["errors"].extend(cell["errors"])
+            b["errors"]=b["errors"][:4]
         for i,b in enumerate(first):
             solve((i+1)%3,b["items"])
 
@@ -116,6 +161,11 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm):
             jobs=[batch(author,j,[] if permutation[row]==col else [x],draft)
                   for row,x in enumerate(source["items"])
                   for col,draft in enumerate(drafts[j]["items"])]
+            if arm in ("V3","V5"):
+                for c,d in enumerate(drafts[j]["items"]):
+                    choices=[v for h in hist[j] or [d] for v in seven.motifs(e.name,h["obj"])]
+                    mask=aux.choice(choices)
+                    for cell in jobs[c::4]:cell["avoid"]=mask
             propose(author,jobs)
             rows=[]
             for row in range(4):
@@ -123,6 +173,10 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm):
                 items=[b["items"][0] for b in cells]
                 for col,t in enumerate(items):
                     t.update(col=col,self_edit=col==permutation[row],draft_key=drafts[j]["items"][col]["key"])
+                    if probe_round:t["held"]=hold[k]==col
+                    if arm=="V1":
+                        parent=drafts[j]["items"][col] if t["self_edit"] else source["items"][row]
+                        t.update(parent=parent["line"],depth=parent["depth"]+1,line=f"{r}-{k}-{row}-{col}")
                     if any(sims(e.name,t,v)[2] or t["key"]==v["key"] for v in items[:col]):
                         t.update(copy=True,dup=True)
                 rows.append(dict(items=items,i=author,errors=[z for b in cells for z in b["errors"]][:4]))
@@ -133,6 +187,10 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm):
     for k,rows in enumerate(matrices):
         solve(2 if special else (k+2)%3,[t for b in rows for t in b["items"]])
     assert len(seen)==60
+    if probe_round:
+        assert len(held)==12 and len(samples[2])==36*8
+        channels["held"]=len(held)
+        channels["probe_sec"]=progress(samples[2],held)
 
     def log_and_train(b,chain,row):
         items=b["items"]
@@ -155,9 +213,12 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm):
             adv=[(z-mu)/(sd+1e-4) for z in rewards]
         for t,z in zip(items,adv[:4]):
             t["adv"]=z
+            if t.get("action"):
+                p,ids,allowed=t["action"]
+                samples[b["i"]].append(TrainSample(p,ids,z,1/len(adv),allowed,role))
         for (p,ids,allowed),z in zip([t["seq"] for t in items]+errors,adv,strict=True):
             samples[b["i"]].append(TrainSample(p,ids,z,1/len(adv),allowed,role))
-        fields="obj key hits raw_q utility direct_hits solver truncated copy dup reference_similarity adv future control treated col self_edit draft_key target".split()
+        fields="obj key hits raw_q utility direct_hits solver truncated copy dup reference_similarity adv future control treated col self_edit draft_key target line parent depth mask mask_result weights held gain before after paired q_future".split()
         records.append(dict(chain=chain,row=row,role=role,author=b["i"],trained_rejects=len(errors),
                             items=[{k:t[k] for k in fields if k in t} for t in items]))
 
@@ -174,6 +235,13 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm):
             x["treated"]=mean([b["items"][c]["utility"] for c in ids])
             x["control"]=mean([controls[c]["utility"] for c in ids])
             x["future"]=x["treated"]-x["control"]
+            if probe_round:
+                c=hold[k]
+                a,u=b["items"][c],controls[c]
+                x.update(q_future=x["future"],paired=False)
+                if c in ids and "gain" in a and "gain" in u:
+                    x.update(future=a["gain"]-u["gain"],paired=True)
+                    channels["paired"]+=1
             future.append(x["future"])
             log_and_train(b,k,l)
         log_and_train(first[k],k,None)
@@ -181,6 +249,8 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm):
     for t in seen:
         s=t["sig"]
         memory.add(topic,(s[0],s[1]),(topic,s[2]),t["obj"],t["hits"],r)
+        if arm=="V1":
+            memory.data[topic,s[2]].update(line=t["line"],depth=t["depth"])
     coverage={}
     if e.name=="omega6":
         import omega_coverage as cov

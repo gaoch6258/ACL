@@ -140,7 +140,7 @@ def main():
     assert bench in tasks.SIZES
     arm=os.environ["INA_ARM"]
     special=ARMS[arm][2]
-    assert arm!="V6" or bench in ("crux","omega6")
+    assert arm!="V7" or bench in ("crux","omega6")
     budget=30000
     memory = Memory()
     stale = 0
@@ -359,7 +359,23 @@ def main():
             break
         tic = time.monotonic()
         args = (policy, env, comm, r + 1, router.select, budget - q)
-        samples,stats=cycle(*args,memory,arm)
+        updates=[None]*3
+        def update(i,rows):
+            assert updates[i] is None
+            b=group[i]
+            b.model.set_adapter(names[i])
+            assert all(v.requires_grad for v in b.params.values())
+            train = b.accumulate(rows)
+            norm = b.step(comm)
+            assert math.isfinite(norm) and all(
+                map(math.isfinite, b.last_role_norms.values())
+            )
+            updates[i]=dict(norm=norm, roles=b.last_role_norms.copy(), local=train)
+        def progress(rows,held):
+            from seven import progress_update
+            group[2].model.set_adapter(names[2])
+            return progress_update(group[2],held,lambda:update(2,rows))
+        samples,stats=cycle(*args,memory,arm,trial=not formal,progress=progress)
         stats["train_preemptions"]=policy.backend.check_preemption()
         n = stats["unique"]
         assert (
@@ -370,16 +386,8 @@ def main():
         )
         assert all(x == n for x in comm.all_gather(n))
         gen = time.monotonic() - tic
-        updates = []
-        for i, b in enumerate(group):
-            b.model.set_adapter(names[i])
-            assert all(v.requires_grad for v in b.params.values())
-            train = b.accumulate(samples[i])
-            norm = b.step(comm)
-            assert math.isfinite(norm) and all(
-                map(math.isfinite, b.last_role_norms.values())
-            )
-            updates.append(dict(norm=norm, roles=b.last_role_norms.copy(), local=train))
+        for i in range(3):
+            if updates[i] is None:update(i,samples[i])
         stale = (
             stale + 1
             if not any(b["norm"] for b in updates) or not stats["mixed"]

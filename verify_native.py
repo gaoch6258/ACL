@@ -16,21 +16,32 @@ class Stream(CPU):
 def test():
     for bench,bands in BANDS.items():
         for arm,(cross,gap,special) in ARMS.items():
-            if arm=="V6" and bench not in ("crux","omega6"):continue
+            if arm=="V7" and bench not in ("crux","omega6"):continue
             m=Memory()
             e=BaseKnights(data_dir=None) if bench=="knights" else create(bench,None)
-            grade=lambda task,s:SimpleNamespace(correct=rng.randrange(2))
+            grade=lambda task,s:SimpleNamespace(correct=rng.randrange(2),answer_key=rng.randrange(4))
             rng=random.Random(51)
             e.grade=grade
             e.grade_probe=lambda t,s,p:grade(t,s)
             for r in range(1,len(bands)+2):
-                samples,z=cycle(Stream(),e,SimpleNamespace(world=1),r,lambda i:None,30000,m,arm)
+                def progress(rows,held):
+                    assert len(rows)==288 and len(held)==12
+                    assert not {id(x) for x in rows}&{id(x) for t,a in held for x,v in a}
+                    for i,(t,a) in enumerate(held):
+                        if 0<t["hits"]<8:t["gain"]=i*.001
+                    return .01
+                samples,z=cycle(Stream(),e,SimpleNamespace(world=1),r,lambda i:None,30000,m,arm,progress=progress)
                 assert len(z["future"])==12 and z["unique"]==60 and z["solver_samples"]==480
                 assert len(z["sets"])==15 and bool(z["channels"].get("probe_samples"))==gap
                 assert sum(t.get("self_edit",0) for b in z["sets"] for t in b["items"])==12*cross
-                assert sum(s.role=="answer" for a in samples for s in a)==(384 if special else 480)
+                assert sum(s.role=="answer" for a in samples for s in a)==(384 if special else 480)-8*z["channels"].get("held",0)
                 for i,a in enumerate(samples):
                     assert {s.role for s in a}==({ROLES[i]} if special else set(ROLES))
+                c=z["channels"]
+                if arm=="V1" and r>len(bands):assert c["decisions"]==12
+                if arm in ("V3","V5"):assert sum(v for k,v in c.items() if k.startswith("mask_"))==48
+                if arm=="V5":assert c["consensus_full"]+c["consensus_half"]==480
+                if c.get("held"):assert c["paired"]>0
                 json.dumps(z,allow_nan=False)
             print(bench,arm,"ok",flush=True)
 if __name__=="__main__":test()
