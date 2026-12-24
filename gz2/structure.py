@@ -69,7 +69,7 @@ def canonical(b,q,h):
     return s,x,fam
 def ask(b,q,h=''):
     begin='Predict the exact return value of this Python call.' if b=='crux' else 'Solve the graph problem.'
-    end=('Trace the function step by step, then give the exact Python literal' if b=='crux' else 'Reason briefly, then give the final integer')+' in <answer>...</answer>.'
+    end=('Return the exact Python literal' if b=='crux' else 'Return the integer')+' inside <answer>...</answer>. One line only. You may put a short calculation before the tag. No prose, code block, or restatement.'
     return begin+'\n'+q+('\nStrategy: '+h if h else '')+'\n'+end
 def answer(b,a):
     s=a['y'].strip()
