@@ -64,6 +64,7 @@ class Engine:
             return sum(s.num_cumulative_preemption for s in sched) if sched and all(hasattr(s,"num_cumulative_preemption") for s in sched) else None
         before=preemptions()
         cfg=[]
+        eval_seqs=None
         # V0, single synchronous caller. Change only the per-step scheduling limit.
         if getattr(self,"limit_eval",False) and self.epoch=="eval/":
             if len(sched)!=1 or not hasattr(sched[0],"scheduler_config"):
@@ -71,6 +72,7 @@ class Engine:
             sc=sched[0].scheduler_config
             cfg.append((sc,sc.max_num_seqs))
             sc.max_num_seqs=24
+            eval_seqs=sc.max_num_seqs
         try:
             outs=self.llm.generate([dict(prompt_token_ids=x) for x in inp],params,use_tqdm=False)
         finally:
@@ -80,6 +82,8 @@ class Engine:
         info=dict(tag=tag,truncated=sum(x['stop']=='length' for r in rows for x in r),
                   preemptions=preemptions()-before if before is not None else None,model=self.label,cap=cap,n=n,groups=len(rows),
                   tokens=sum(len(x['ids']) for r in rows for x in r),sec=round(time.time()-started,2))
+        if cfg:
+            info.update(eval_seqs=eval_seqs,train_seqs=cfg[0][1],restored_seqs=cfg[0][0].max_num_seqs)
         print('GENERATED',info,flush=True)
         self.meter.append(info)
         if not self.epoch:save(cache,dict(**info,prompts=prompts,rows=rows))

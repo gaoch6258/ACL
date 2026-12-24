@@ -30,6 +30,16 @@ def evaluation(e,b,step,q):
             ps=list(map(knight_input,ps))
             prefix=PREFILL
         rows=e.gen(sp,[p if isinstance(p,str) else e.chat(p) for p in ps],1,CAP[b],True)
+        if os.getenv("SOC8_CRUX")=="1":
+            evidence=e.meter[-1]
+            if (evidence['eval_seqs']!=24 or evidence['preemptions']!=0
+                    or evidence['restored_seqs']!=evidence['train_seqs']
+                    or evidence['groups']!=len(tasks)):
+                raise RuntimeError("8B CRUX evaluation failed scheduling or completeness checks")
+            save(target/f'{step:06}-{sp}.online24.json',dict(
+                round=step,questions=q,split=sp,requests=evidence['groups'],
+                max_seqs=evidence['eval_seqs'],preemptions=evidence['preemptions'],
+                train_max_seqs=evidence['train_seqs'],restored=evidence['restored_seqs']))
         items=[]
         with gzip.open(target/f'{step:06}-{sp}.answers.jsonl.gz','wt') as f:
             for t,(a,) in zip(tasks,rows):
@@ -77,7 +87,11 @@ BUDGET=30_000
 def main(m,b,smoke=False):
     assert m in ('azr','skill','rzero','grsp','sqlm','gate','gzero','cp','vd') and b in CAP
     soc_ppo=os.getenv("SOC_PPO")=="1"
-    if soc_ppo:assert LORA and m=="gate" and os.getenv("GB_Q23")=="4"
+    soc8=os.getenv("SOC8_CRUX")=="1"
+    if soc8 and not (soc_ppo and LORA and m=="gate" and b=="crux" and os.getenv("GB_Q23")=="8"):
+        raise ValueError("invalid 8B CRUX entry")
+    if soc_ppo and not (LORA and m=="gate" and (os.getenv("GB_Q23")=="4" or soc8)):
+        raise ValueError("invalid SoC PPO entry")
     OUT.mkdir(parents=True,exist_ok=True)
     config=dict(method=m,bench=b,seed=17,cap=CAP[b],G=8,lr=1e-6,kl=.001,temperature=.8,questions=BUDGET,smoke=smoke)
     if LORA:
@@ -98,6 +112,8 @@ def main(m,b,smoke=False):
                 from knight_azr import initialize, azr
             else:
                 from azr_domains_v2 import initialize, azr
+    if soc8:
+        config.update(train_seq=int(os.environ['MAX_SEQ']),eval_seq=24,eval_interval=1024)
     if (OUT/'config.json').exists():
         old=json.loads((OUT/'config.json').read_text())
         assert old.get('questions') in (BUDGET,60_000) and dict(old,questions=BUDGET)==config
@@ -110,7 +126,7 @@ def main(m,b,smoke=False):
         os.environ.setdefault('MAX_SEQ','24')
         if int(os.environ['MAX_SEQ'])<24:raise ValueError('need >=24 for VD eval')
     e=Engine()
-    e.limit_eval = (m=='vd')
+    e.limit_eval = (m=='vd' or soc8)
     f=Online(e,m in ('rzero','skill','grsp','cp','gzero','vd'))
     if soc_ppo and smoke:probe(e,f,e.chat('Give an example of a small integer.'))
     e.epoch='cold/'
@@ -123,6 +139,23 @@ def main(m,b,smoke=False):
             if int(path.stem.split('-')[-1])>st['step']:
                 path.rename(path.with_suffix('.uncommitted'))
     assert st['q']<=BUDGET
+    pending=OUT/'online24-pending.json'
+    if soc8 and not smoke and pending.is_file():
+        proof=json.loads(pending.read_text())
+        if st['step'] < proof['round'] and st['q'] < proof['questions']:
+            pending.rename(pending.with_suffix('.uncommitted'))
+    if soc8 and not smoke and pending.is_file():
+        proof=json.loads(pending.read_text())
+        if proof!={'round':st['step'],'questions':st['q']}:
+            raise RuntimeError("pending online24 evaluation does not match restored checkpoint")
+        evals=OUT/'evals.jsonl'
+        published=(evals.is_file() and any(
+            (z.get('round'),z.get('questions'),z.get('total'))==(st['step'],st['q'],800)
+            for z in map(json.loads,evals.read_text().splitlines())))
+        if not published:
+            evaluation(e,b,st['step'],st['q'])
+            e.meter=[]
+        pending.unlink()
     start_step=st['step']
     while st['q']<BUDGET:
         torch.cuda.reset_peak_memory_stats()
@@ -167,7 +200,12 @@ def main(m,b,smoke=False):
                 print('SOC_RELOAD_REQUIRED')
                 return
             from soc_trial import accept
-            if accept(OUT,st):return
+            accepted=accept(OUT,st,commit=not soc8)
+            if accepted:
+                if soc8:
+                    evaluation(e,b,st['step'],st['q'])
+                    save(OUT/'PASS',accepted)
+                return
             if st['step']>=10:raise RuntimeError('SoC trial needs review')
         elif smoke:
             if f.steps['solver'] and not (OUT/'ckpt/latest.json').exists():
@@ -181,7 +219,12 @@ def main(m,b,smoke=False):
             if st['q']==BUDGET:f.snapshot(st)
             if due:
                 f.serve()
+                if soc8:
+                    save(pending,dict(round=st['step'],questions=st['q']))
+                    f.snapshot(st)
                 evaluation(e,b,st['step'],st['q'])
+                if soc8:
+                    pending.unlink()
                 e.meter=[]
             f.snapshot(st)
             if LORA and st['step']==1:
