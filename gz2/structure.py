@@ -68,6 +68,12 @@ def canonical(b,q,h):
     check(s not in [parse(example)[0] for example in re.findall(r'<question>(.*?)</question>',EX[b],re.S)],'copied_example')
     return s,x,fam
 def ask(b,q,h=''):
+    if b=='erdos':
+        graph_text,query=q.rsplit('\n',1)
+        strategy=('\nStrategy: '+h) if h else ''
+        return (graph_text+strategy+'\n\nQuestion: '+query+
+                '\n\nYour answer should be an integer. Give your final integer inside <answer>...</answer>. '
+                'Keep any calculation brief and end with the closing tag.')
     begin='Predict the exact return value of this Python call.' if b=='crux' else 'Solve the graph problem.'
     end=('Return the exact Python literal' if b=='crux' else 'Return the integer')+' inside <answer>...</answer>. One line only. You may put a short calculation before the tag. No prose, code block, or restatement.'
     return begin+'\n'+q+('\nStrategy: '+h if h else '')+'\n'+end

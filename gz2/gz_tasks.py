@@ -32,8 +32,9 @@ def sample(e,f,b,tag,n,count):
             reject[reason if reason.isidentifier() and len(reason)<25 else 'syntax']+=1;continue
         valid.append((i,s,h));meta.append((x,fam))
     f.serve()
-    ps=[e.chat(ask(b,q)) for _,q,_ in valid]
-    hs=[e.chat(ask(b,q,h)) for _,q,h in valid]
+    after='<think>\n\n</think>\n\n' if b=='erdos' else ''
+    ps=[e.chat(ask(b,q))+after for _,q,_ in valid]
+    hs=[e.chat(ask(b,q,h))+after for _,q,h in valid]
     hard=e.gen(tag+'-hard',ps,count,CAP[b]) if ps else []
     ds=f.delta(ps,hs,hard)
     assert all(math.isfinite(v) for v in ds.values())
@@ -86,6 +87,10 @@ def gzero(e,f,b,st,limit):
         results.append(dict(q=q,hint=h,family=meta[i][1],accepted_pairs=sum(keep),mask=keep,delta=[ds.get((i,j)) for j in range(4)]))
         if len(results)>=limit:break
     stats=dpo(f,rows)
+    if os.getenv("GZ_CHECK") and v:
+        # Compact on-node diagnostics of the first generated pair per question.
+        from runtime import save,OUT
+        save(OUT/'debug'/('sample-%06d.json'%st['step']),[dict(q=q,h=h,a=hard[i][0]['y'][:260],c=assisted[i][0]['y'][:260]) for i,(_,q,h) in enumerate(v)])
     diag=audit(b,st['step'],meta,hard,assisted,masks)
     print('GZ2',len(valid),len(v),len(results),stats['live']//2,dict(rej),dict(bad),dict(reject),dict(diag),flush=True)
     return rows,dict(results=results,challenger=prop,cut=cut,proposal_scores=scores,solver_update=stats,
