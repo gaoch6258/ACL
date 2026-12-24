@@ -7,7 +7,9 @@ def f(xs):
     return [v + 1 for v in xs if v > 0][::-1]
 Call: f([3,-1,2])
 </question><hint>Track the surviving elements before reversing the transformed list.</hint>""",
-'erdos':"""Create an undirected graph as JSON with nodes 1 to n, n from 4 to 18. List distinct edges between different nodes. Choose exactly one task: "components" (connected component count), "diameter" (only connected graphs), "triangles" (triangles containing a target). Supply integer "target" only for triangles.
+'erdos':"""Create an undirected graph as JSON with nodes 1 to n, n from 4 to 18. List distinct edges between different nodes. Choose exactly one task: "components" (connected component count), "diameter" (only connected graphs), "triangles" (triangles containing a target). Use "target" for triangles only. Never copy any example.
+<question>{"n":5,"edges":[[1,3],[3,2],[2,5],[4,5]],"task":"diameter"}</question><hint>Compare the longest shortest paths from potential endpoints.</hint>
+<question>{"n":7,"edges":[[1,2],[2,4],[4,6],[5,7]],"task":"components"}</question><hint>Mark reachable vertices and remember to count isolated vertices.</hint>
 <question>{"n":6,"edges":[[1,2],[2,3],[1,3],[3,4],[4,5],[5,6]],"task":"triangles","target":3}</question><hint>Check which pairs of neighbors are joined to each other.</hint>"""}
 def prompt(b):
     return """Invent a new complete problem, following the example format. Use only the two tags. Change the structure and inputs. All facts and the task belong in the question. The hint must be one short English strategy sentence without digits, literals, solution, questions or new facts.\n"""+EX[b]+'\nUse precisely this layout, including the concrete inputs and the closing tags. Keep the hint brief.'
@@ -47,6 +49,7 @@ def graph(q):
     n=obj['n'];edges=obj['edges'];task=obj['task']
     check(type(n)==int and 4<=n<=18 and isinstance(edges,list),'schema')
     check(task in ('triangles','components','diameter'),'task')
+    if task!='triangles' and obj.get('target') is None:obj.pop('target',None)
     target=obj.get('target')
     check(set(obj)=={'n','edges','task'}|({'target'} if task=='triangles' else set()),'unexpected_field')
     if task=='triangles':check(type(target)==int and 1<=target<=n,'target')
@@ -62,7 +65,7 @@ def canonical(b,q,h):
     check(14<=len(h)<=240 and re.search('[A-Za-z]',h) and not re.search(r'[\d?=<>\x60{}\[\]\\]|\b(?:answer is|result is|zero|two|three|four|five|six|seven|eight|nine|ten|true|false|none|given that|suppose|instead|input is|output is|what|how many|write a|target is|call:|question:|predict the|find the number|calculate the number)\b',h,re.I),'bad_hint')
     parse=program if b=='crux' else graph
     s,x,fam=parse(q)
-    check(s!=parse(EX[b].split('<question>')[1].split('</question>')[0])[0],'copied_example')
+    check(s not in [parse(example)[0] for example in re.findall(r'<question>(.*?)</question>',EX[b],re.S)],'copied_example')
     return s,x,fam
 def ask(b,q,h=''):
     begin='Predict the exact return value of this Python call.' if b=='crux' else 'Solve the graph problem.'

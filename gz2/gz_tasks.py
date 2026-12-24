@@ -32,8 +32,8 @@ def sample(e,f,b,tag,n,count):
             reject[reason if reason.isidentifier() and len(reason)<25 else 'syntax']+=1;continue
         valid.append((i,s,h));meta.append((x,fam))
     f.serve()
-    ps=[e.chat(ask(b,q))+'Intermediate values:' for _,q,_ in valid]
-    hs=[e.chat(ask(b,q,h))+'Intermediate values:' for _,q,h in valid]
+    ps=[e.chat(ask(b,q)) for _,q,_ in valid]
+    hs=[e.chat(ask(b,q,h)) for _,q,h in valid]
     hard=e.gen(tag+'-hard',ps,count,CAP[b]) if ps else []
     ds=f.delta(ps,hs,hard)
     assert all(math.isfinite(v) for v in ds.values())

@@ -12,6 +12,7 @@ def edit(n,old,new):
     assert s.count(old)==1,(n,old)
     p.write_text(s.replace(old,new))
 edit('gz_policy',"revision='GZ1'","revision='GZ2'")
+edit('online',"    f.serve()\n    if m=='vd':","    if m!='gzero':f.serve()\n    if m=='vd':")
 edit('online','    e=Engine()',"""    e=Engine()
     e.limit_eval=True""")
 edit('online','        if st[\'dry\']>=16:',"""        if st['empty_rounds']>=8 or (st['step']>=8 and all(
