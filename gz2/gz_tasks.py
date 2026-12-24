@@ -32,7 +32,7 @@ def sample(e,f,b,tag,n,count):
             reject[reason if reason.isidentifier() and len(reason)<25 else 'syntax']+=1;continue
         valid.append((i,s,h));meta.append((x,fam))
     f.serve()
-    after='<think>\n\n</think>\n\n' if b=='erdos' else ''
+    after='Assistant:' if b=='erdos' else ''
     ps=[e.chat(ask(b,q))+after for _,q,_ in valid]
     hs=[e.chat(ask(b,q,h))+after for _,q,h in valid]
     hard=e.gen(tag+'-hard',ps,count,CAP[b]) if ps else []
