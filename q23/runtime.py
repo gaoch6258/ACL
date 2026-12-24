@@ -21,7 +21,7 @@ def save(p, obj):
     os.replace(tmp,p)
 
 class Engine:
-    def __init__(self):
+    def __init__(self, *, vd_vote_seq=None):
         from vllm import LLM
         from transformers import AutoTokenizer
         random.seed(SEED)
@@ -30,9 +30,12 @@ class Engine:
             from compat import register
             register()
         self.tok=AutoTokenizer.from_pretrained(MODEL)
+        train_seq=int(os.getenv('MAX_SEQ','72'))
+        self.vd_vote_seq=vd_vote_seq
+        self.train_seq=train_seq
         self.llm=LLM(model=MODEL,dtype='bfloat16',seed=SEED,gpu_memory_utilization=0.9 if os.getenv('GB_Q23')=='8' else 0.63,swap_space=0,
                      num_gpu_blocks_override=int(os.environ['KV_BLOCKS']) if 'KV_BLOCKS' in os.environ else None,
-                     max_model_len=6144, max_num_seqs=int(os.getenv("MAX_SEQ","72")), enable_sleep_mode=False,
+                     max_model_len=6144, max_num_seqs=vd_vote_seq or train_seq, enable_sleep_mode=False,
                      enable_prefix_caching=False, enforce_eager=False)
         self.net=self.llm.llm_engine.model_executor.driver_worker.model_runner.model
         self.label='base'
@@ -53,7 +56,12 @@ class Engine:
         if not self.epoch and cache.exists():
             return json.loads(cache.read_text())['rows']
         started=time.time()
-        inp=[self.tok.encode(x,add_special_tokens=False) for x in prompts]
+        # Only cache tokenization; each request still has independent sampling state.
+        if self.vd_vote_seq and self.epoch != 'eval/':
+            enc={x:self.tok.encode(x,add_special_tokens=False) for x in dict.fromkeys(prompts)}
+            inp=[list(enc[x]) for x in prompts]
+        else:
+            inp=[self.tok.encode(x,add_special_tokens=False) for x in prompts]
         assert max(map(len,inp))+cap<=6144,(tag,max(map(len,inp)),cap)
         params=[SamplingParams(n=n,temperature=0 if greedy else .8,max_tokens=cap,
                                stop=['</answer>'] if prompts[i].endswith('<answer>\n(1)') else None,
@@ -65,12 +73,20 @@ class Engine:
         before=preemptions()
         cfg=[]
         # V0, single synchronous caller. Change only the per-step scheduling limit.
+        limit=None
         if getattr(self,"limit_eval",False) and self.epoch=="eval/":
+            limit=24
+        elif self.vd_vote_seq:
+            vote=tag.split('/')[-1] in ('vd-vote-generate','vd-vote-regenerate')
+            limit=self.vd_vote_seq if vote else self.train_seq
+            if vote and n != 8:
+                raise RuntimeError('VD fast path requires complete groups of eight')
+        if limit is not None:
             if len(sched)!=1 or not hasattr(sched[0],"scheduler_config"):
                 raise RuntimeError("unverified eval scheduler")
             sc=sched[0].scheduler_config
             cfg.append((sc,sc.max_num_seqs))
-            sc.max_num_seqs=24
+            sc.max_num_seqs=limit
         try:
             outs=self.llm.generate([dict(prompt_token_ids=x) for x in inp],params,use_tqdm=False)
         finally:
@@ -80,6 +96,8 @@ class Engine:
         info=dict(tag=tag,truncated=sum(x['stop']=='length' for r in rows for x in r),
                   preemptions=preemptions()-before if before is not None else None,model=self.label,cap=cap,n=n,groups=len(rows),
                   tokens=sum(len(x['ids']) for r in rows for x in r),sec=round(time.time()-started,2))
+        if self.vd_vote_seq:
+            info['seq_limit']=limit
         print('GENERATED',info,flush=True)
         self.meter.append(info)
         if not self.epoch:save(cache,dict(**info,prompts=prompts,rows=rows))

@@ -43,7 +43,9 @@ def evaluation(e,b,step,q):
                 print('HELDOUT',rec)
 
 def one(e,f,m,b,st,limit):
-    f.serve()
+    # VD's first call publishes the proposer. Avoid a redundant solver merge.
+    if m!='vd' or not getattr(e,'vd_vote_seq',None):
+        f.serve()
     if m=='vd':
         from vd import vd
         return vd(e,f,b,st,limit)
@@ -104,7 +106,13 @@ def main(m,b,smoke=False):
     if m=='vd':
         os.environ.setdefault('MAX_SEQ','24')
         if int(os.environ['MAX_SEQ'])<24:raise ValueError('need >=24 for VD eval')
-    e=Engine()
+    vote_seq=None
+    if m=='vd' and os.getenv('VD_VOTE_SEQ'):
+        vote_seq=int(os.environ['VD_VOTE_SEQ'])
+        if EARLY or PAIRED or VOTES!=8 or not config['train_seq']<=vote_seq<=256:
+            raise ValueError('VD_VOTE_SEQ requires eight full votes and train_seq <= VD_VOTE_SEQ <= 256')
+        print('VD_VOTE_SEQ',vote_seq,'TRAIN_SEQ',config['train_seq'],'EVAL_SEQ',24,flush=True)
+    e=Engine(vd_vote_seq=vote_seq) if vote_seq else Engine()
     e.limit_eval = (m=='vd')
     f=Online(e,m in ('rzero','skill','grsp','cp','gzero','vd'))
     e.epoch='cold/'
