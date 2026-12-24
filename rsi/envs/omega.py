@@ -98,7 +98,7 @@ class Omega(Env):
         pattern, shift = ''.join(values[:n]), (values[-1] if mode == 'fixed' else 0)
         return self.score_pattern(mode,n,pattern,shift)
 
-    def score_pattern(self,mode,n,pattern,shift):
+    def score_pattern(self,mode,n,pattern,shift,reverse=False):
         if not {'R', 'B'} <= set(pattern):
             raise InvalidProposal('needs red and blue')
         if pattern.count('?') > 8:
@@ -106,6 +106,8 @@ class Omega(Env):
 
         def overlap(p, k):
             return sum(c == 'R' and p[(i + k) % n] == 'B' for i, c in enumerate(p))
+        visible=pattern
+        if reverse:pattern=pattern.translate(str.maketrans("RB","BR"))
         if mode == 'fixed':
             ask = f'After a clockwise rotation by {shift} positions, how many red vertices land on originally blue vertices?'
             ans = overlap(pattern, shift)
@@ -120,9 +122,12 @@ class Omega(Env):
                 it = iter(colors)
                 p = ''.join(next(it) if c == '?' else c for c in pattern)
                 ans += any(overlap(p, k) == p.count('R') for k in range(n))
+        if reverse:
+            ask=re.sub(r'\b(red|blue)\b',lambda m:{'red':'blue','blue':'red'}[m[1]],ask)
+        pattern=visible
         cells = ', '.join({'R': 'red', 'B': 'blue', '?': 'uncolored'}[c] for c in pattern)
         question = f'The vertices of a regular {n}-gon, starting at vertex 0 in clockwise order, are colored {cells}. {ask}' + BOX
-        return Task(question, ans, key=f'polygon:{mode}:{pattern}:{shift}')
+        return Task(question, ans, key=f'polygon:{mode}:{pattern}:{shift}'+(':reverse' if reverse else ''))
 
     # --- linear: choose coefficients and a hidden integer solution -----------------------
     def _root_linear(self, rng, seed):
@@ -157,7 +162,7 @@ class Omega(Env):
 
     def _compile_det(self, root, text):
         import sympy
-        m = _matrix(text, 2, 6, 20, square=True)
+        m = _matrix(text, 2, 6, 200, square=True)
         ans = int(sympy.Matrix(m).det()) % 1000
         question = ('Find the determinant of the following matrix. Round to the nearest integer, then give your '
                     'answer modulo 1000:\n' + _show(m)) + '\n\n' + BOX.strip()
@@ -171,7 +176,7 @@ class Omega(Env):
 
     def _compile_rank(self, root, text):
         import sympy
-        m = _matrix(text, 2, 6, 100)
+        m = _matrix(text, 2, 6, 1000)
         question = 'Find the rank of the matrix:\n' + _show(m) + '\n\n' + BOX.strip()
         return Task(question, int(sympy.Matrix(m).rank()), key='rank:' + json.dumps(m, separators=(',', ':')),
                     meta=dict(rows=len(m), cols=len(m[0])))
@@ -189,12 +194,13 @@ class Omega(Env):
             raise InvalidProposal('prime list length')
         n = 1
         for q in ps:
-            integer(q, 2, 10**9)
+            integer(q, 2, 10**6)
             if not sympy.isprime(q):
                 raise InvalidProposal('not prime')
             n *= q
-        if n > 10**9:
+        if n > 10**12:
             raise InvalidProposal('product exceeds bound')
+        if set(sympy.factorint(n))!=set(ps):raise InvalidProposal('factor verification')
         distinct = sorted(set(ps))
         if len(distinct) < 2:
             raise InvalidProposal('needs two different primes')

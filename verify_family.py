@@ -27,6 +27,16 @@ def run(bench,arm):
     return history
 
 def checks():
+    from math_variants import transform
+    m=[[1,2],[3,4]]
+    e=create("omega6",None)
+    def gold(kind,data):return int(build(e,[kind,data],kind)["task"].gold)
+    assert gold("factors",[1009,1013,1019,2])==1013
+    assert gold("det",transform("det",["edit",0,[["r",0,1,2],["c",1,0,-3]]],[dict(obj=["det",m])]))==998
+    assert gold("rank",transform("rank",["edit",m,[["entry",1,1,2]]],[]))==1
+    for mode,extra in [("count",[]),("max",[]),("fixed",[2])]:
+        pat="RRB?B?" if mode=="count" else "RRBRBB"
+        assert gold("polygon",[mode,pat,*extra,"BR"])==gold("polygon",[mode,pat.translate(str.maketrans("RB","BR")),*extra])
     tasks=[dict(key=str(i),hits=h) for i,h in enumerate([0,8,3,5])]
     for seed in range(30):
         x,_=choose(tasks,"uniform",seed)

@@ -22,6 +22,8 @@ def request(policy, b, root, numeric, n, slot=None):
         task = root.instruction
         if slot is not None:
             task += " " + cov.HINT[root.meta["band"]] + " Make one exercise."
+            if root.meta["band"] in ("rank","det"):
+                task+=' Or write ["edit",source,operations]. Source is a matrix or a zero-based index in your attempts. Each operation ["r",i,j,k] adds k times row j to row i. Use "c" for columns or "entry" to add k to entry i,j. Indices start at zero, 1<=abs(k)<=9.'
         prefix = root.meta["prefill"]
     for detail in (3, 1, 0):
         evidence = []
@@ -96,6 +98,9 @@ def fill(policy, e, mode, band, agent, batches, reasons, stats):
                         from family import expand_graph
                         restrict="only parent 0 available" in g.prompt
                         data=expand_graph(data,band,b["prior"][:1] if restrict else b["prior"])
+                    if band in ("rank","det"):
+                        from math_variants import transform
+                        data=transform(band,data,b["prior"])
                     obj = normalize(band, data)
                     validate(e, root, json.dumps(obj))
                     if e.name == "omega6":

@@ -52,11 +52,11 @@ Vary graph topology and query. Use concise JSON."""
 class FreeMath(Open, Omega6):
     spec = """Choose one of six math families yourself. Output ["family",data]. Vary family, difficulty and values.
 gcd data [positive factor,[1-15 positive Euclidean quotients, last >=2]], both operands <=10^10.
-factors data list of 2-10 primes with >=2 distinct, product <=10^9.
-det data square integer matrix size 2..6 entries -20..20.
-rank data integer matrix 2..6 rows and columns, entries -100..100.
+factors data list of 2-10 primes with >=2 distinct, each prime <=10^6 and product <=10^12.
+det data square integer matrix size 2..6 entries -200..200.
+rank data integer matrix 2..6 rows and columns, entries -1000..1000.
 linear2 data [invertible integer matrix size 2..4,integer solution vector], entries -30..30, solution -50..50.
-polygon data ["max","RBBRRB"] or ["fixed","RBRBB",2] or ["count","RB??R"]. Choose 4-14 colors with R and B, up to 8 ? only for count. Shift in 0..n-1 for fixed."""
+polygon data ["max","RBBRRB"] or ["fixed","RBRBB",2] or ["count","RB??R"]. Choose 4-14 colors with R and B, up to 8 ? only for count. Shift in 0..n-1 for fixed. Optionally append "BR" to ask about blue landing on red."""
 
     def build(self, root, row):
         check(type(row) is list and len(row) == 2 and row[0] in self.families, "family")
@@ -64,7 +64,9 @@ polygon data ["max","RBBRRB"] or ["fixed","RBRBB",2] or ["count","RB??R"]. Choos
         if f != "polygon":
             task = self.parts[f].compile(root, json.dumps(obj))
         else:
-            check(type(obj) is list and len(obj) in (2, 3), "polygon")
+            check(type(obj) is list and len(obj) in (2, 3, 4), "polygon")
+            reverse=obj[-1]=="BR"
+            if reverse:obj=obj[:-1]
             mode, pattern = obj[:2]
             check(
                 mode in ("max", "fixed", "count") and len(obj) == 2 + (mode == "fixed"),
@@ -79,7 +81,7 @@ polygon data ["max","RBBRRB"] or ["fixed","RBRBB",2] or ["count","RB??R"]. Choos
             # Use original grader directly on model values, no generated candidate menu.
             n = len(pattern)
             shift = integer(obj[2], 0, n - 1) if mode == "fixed" else 0
-            task = self.parts[f].score_pattern(mode, n, pattern, shift)
+            task = self.parts[f].score_pattern(mode, n, pattern, shift,reverse)
         task.meta["family"] = f
         check(task.key.startswith(f + ":"), "family key")
         return task

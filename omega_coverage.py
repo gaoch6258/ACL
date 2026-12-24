@@ -13,13 +13,13 @@ SLOTS = {
 }
 HINT = {
     "gcd": "Explore quotient chains of lengths 1-3, 4-6 and 7-15.",
-    "factors": "Explore distinct primes, repeated primes and at least four different primes.",
-    "det": "Explore 2-3, 4 and 5-6 dimensional matrices. Avoid trivial zero rows.",
+    "factors": "Choose prime sizes independently. Combine small and larger primes, try repetition and at least four distinct factors.",
+    "det": "Explore 2-3, 4 and 5-6 dimensional matrices. Try triangular or block matrices with nonzero determinant. Avoid trivial zero rows.",
     "linear2": "Explore systems of size 2, 3 and 4. Couple the variables and vary signs.",
     "rank": "Explore both full rank and rank deficiency. Design dependent square matrices of size "
             "3-4 or 5-6 by combining independent rows with signed coefficients. Avoid zero rows.",
     "polygon": 'Explore ["max",pattern], ["fixed",pattern,nonzero shift] and ["count",pattern with unknowns]. '
-               'Vary length and symmetry. Use both red and blue.',
+               'Vary symmetry, use both colors and try 2-5 unknowns for count. Append "BR" to reverse the color roles.',
 }
 
 
@@ -56,23 +56,23 @@ def language(band, slot):
         return 38, ("Full rank. First two digits mod 5 plus 2 choose dimensions. Write entries in row order "
                     "(digit minus 5). Pad with zeros.")
     if band == "polygon":
-        return 18, (f"Design a {slot} polygon. First two digits modulo 11 plus 4 give size n. "
+        return 21, (f"Design a {slot} polygon. First two digits modulo 11 plus 4 give size n. "
                     "Next two select nonzero shift modulo n-1 plus one for fixed. Next n digits set colors "
-                    "even red, odd blue. For count use digit 9 for 1-8 unknowns. Pad with zeros.")
+                    "even red, odd blue. For count digit 19 mod min(6,n-2) plus one chooses unknown count. Highest color digits mark unknowns, rotate tie order by digit 20. Final odd digit asks blue onto red. Pad unused digits.")
     if band == "gcd":
         return 20, ("First four digits plus one set the gcd. Next digit selects quotient chain length in "
                     + {"short":"1-3","medium":"4-6","deep":"7-15"}[slot] +
                     ". Use digits modulo 3 plus one for quotients, increase the last by one. Pad with zeros.")
     if band == "factors":
-        return 7, ("Pick primes by zero-based index in 2,3,5,7,11,13,17,19,23,29. "
-                   "Pop primes by index modulo remaining length. First digit parity adjusts length. "
+        return 12, ("First digit parity adjusts length. Read two digits per prime as a zero-based index among remaining primes. "
+                    "First two choices access the first 100 primes, later choices the first 12 remaining primes modulo 12. Pad unused places. "
                    + {"distinct":"Choose 2 or 3 primes.", "many":"Choose 4 or 5 primes.",
                       "repeated":"Choose 2 or 3 primes. Last digit selects which to repeat."}[slot])
     if band == "linear2":
         n = ("two", "three", "four").index(slot)+2
         return n*n+n, f"Size {n}. Write invertible coefficients row by row then solution. Each digit minus 5."
-    return 37, ("Write a square matrix of size " + {"small":"2 or 3","middle":"4","large":"5 or 6"}[slot]
-                + ". First digit parity chooses size if variable. Write entries row by row, digit minus 5. Pad with zeros.")
+    return 41, ("Write a square matrix of size " + {"small":"2 or 3","middle":"4","large":"5 or 6"}[slot]
+                + ". First digit parity chooses size if variable. Write entries row by row, digit minus 5. Pad to position 37. Digit 38 mod 3 selects raw, upper triangular or two diagonal blocks. Last three choose target row, source row and added multiple (digit minus 5). Equal indices skip.")
 
 
 def decode(band, slot, text):
@@ -93,8 +93,10 @@ def decode(band, slot, text):
         return [[a[(i+d[2])%n][(j+d[3])%n] for j in range(n)] for i in range(n)]
     if band == "polygon":
         n = 4+int(text[:2])%11
-        s = ''.join('?' if v==9 and slot=="count" else 'RB'[v%2] for v in d[4:4+n])
-        return [slot,s]+([1+int(text[2:4])%(n-1)] if slot=="fixed" else [])
+        u=1+d[18]%min(n-2,6) if slot=="count" else 0
+        unknown=set(sorted(range(n),key=lambda j:(-d[4+j],(j+d[19])%n))[:u])
+        s=''.join('?' if j in unknown else 'RB'[v%2] for j,v in enumerate(d[4:4+n]))
+        return [slot,s]+([1+int(text[2:4])%(n-1)] if slot=="fixed" else [])+(["BR"] if d[20]%2 else [])
     if band == "gcd":
         lo, width = {"short":(1,3), "medium":(4,3), "deep":(7,9)}[slot]
         qs = [1+v%3 for v in d[5:5+lo+d[4]%width]]
@@ -102,14 +104,21 @@ def decode(band, slot, text):
         return [1+int(text[:4]),qs]
     if band == "factors":
         n = (4 if slot=="many" else 2)+d[0]%2
-        primes = [2,3,5,7,11,13,17,19,23,29]
-        out = [primes.pop(x%len(primes)) for x in d[1:1+n]]
+        from math_variants import factor_code
+        out=factor_code(d,n)
         return out+([out[d[-1]%n]] if slot=="repeated" else [])
     if band == "linear2":
         n = ("two","three","four").index(slot)+2
         return [matrix(0,n,n),[x-5 for x in d[-n:]]]
     n = {"small":2+d[0]%2,"middle":4,"large":5+d[0]%2}[slot]
-    return matrix(1,n,n)
+    a=matrix(1,n,n)
+    mode=d[37]%3
+    for i in range(n):
+        for j in range(n):
+            if (mode==1 and j<i) or (mode==2 and (j<n//2)!=(i<n//2)):a[i][j]=0
+    i,j,k=d[38]%n,d[39]%n,d[40]-5
+    if i!=j:a[i]=[x+k*y for x,y in zip(a[i],a[j])]
+    return a
 
 
 def summarize(band, rows):
@@ -118,6 +127,9 @@ def summarize(band, rows):
         x = row["obj"][1]
         label = matches(band, x, row["task"]) or "other"
         counts[label] += 1
+        if band=="factors":counts["answer_over_29"]+=int(int(row["task"].gold)>29)
+        if band=="det":counts["nonzero"]+=int(bool(int(row["task"].gold)))
+        if band=="polygon":counts["reversed"]+=int(x[-1]=="BR")
         if band == "rank":
             counts[f"shape{len(x)}x{len(x[0])}_rank{int(row['task'].gold)}"] += 1
         if band == "polygon":

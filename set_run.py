@@ -212,6 +212,7 @@ def main():
             meta["sources"][f] = hashlib.sha256(Path(f).read_bytes()).hexdigest()
     if arm:
         meta["family_arm"] = arm
+        meta["sources"]["math_variants.py"] = hashlib.sha256(Path("math_variants.py").read_bytes()).hexdigest()
         meta["sources"]["family.py"] = hashlib.sha256(Path("family.py").read_bytes()).hexdigest()
         meta["eval_max_seqs"] = 24
         meta["sources"]["omega_lineage.py"] = hashlib.sha256(Path("omega_lineage.py").read_bytes()).hexdigest()
