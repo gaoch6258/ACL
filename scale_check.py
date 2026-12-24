@@ -15,7 +15,7 @@ def check(d, bench, scheme):
     import family
     arm = family.variant()
     if arm:
-        assert bench in ("erdos","omega6") and scheme=="window"
+        assert bench in ("erdos","omega6") and scheme in ("window","independent")
         tag = "family-"+arm
         meta = read("config.json")
         assert meta["family_arm"] == arm and meta["eval_max_seqs"] == 24
@@ -69,7 +69,7 @@ def check(d, bench, scheme):
         assert all(z["ranks"][0]["sec"] > 0 and z["mixed"]>0 for z in rows)
         assert all(v["norm"]>0 and set(v["roles"])=={"problem","answer"}
                    for z in rows for v in z["ranks"][0]["updates"])
-        family.validate(rows,arm)
+        (family.validate if window else family.validate_independent)(rows,arm)
         import os
         ref=float(os.environ["INA_REFERENCE_QPH"])
         assert math.isfinite(ref) and ref>0 and qph>=0.8*ref,("below 80% of reference",qph,ref)

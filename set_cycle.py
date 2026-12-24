@@ -66,12 +66,19 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory, *, scoped=Fal
     import family
     arm = family.variant()
     if arm:
-        assert window and scoped and e.name in ("erdos","omega6")
+        assert scoped and e.name in ("erdos","omega6")
     topic = (mode, band) if scoped else mode
     count = plan(window, r) - plan(window, r - 1)
     assert 0 < count <= remaining and comm.world == 1
     rng = random.Random(f"set-17-{r}")
-    hist = [memory.refs(topic, rng) for _ in range(len(frontier) if window else 1)]
+    if window:
+        hist = [memory.refs(topic, rng) for _ in frontier]
+    else:
+        if r==1:memory.family_refs={}
+        bank=memory.family_refs.get(topic,[])
+        source=max(0,r-len(bands))
+        assert (bool(bank)==bool(source)) and all(t["round"]==source for t in bank)
+        hist,tiers=zip(*(family.references(bank,arm,r,i) for i in AG))
     recs = []
     seen = []
     samples = [[] for _ in AG]
@@ -129,7 +136,7 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory, *, scoped=Fal
         select(agent)
         batches = []
         for j, prior in enumerate(sources):
-            refs = hist[j if window else 0]
+            refs = hist[j if window else agent]
             anchors = [
                 dict(obj=x["obj"], sig=signature(e.name, x["obj"])) for x in refs
             ] + prior
@@ -430,12 +437,12 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory, *, scoped=Fal
         assert all(coverage.get(k,0) >= len(recs) for k in omega_coverage.SLOTS[band])
     fail = sum(reasons.values())
     lineage = None
-    if arm:
+    if window:
         next_roots, lineage = family.advance(memory,r,band,frontier,pool,remaining-count)
-    elif window:
-        next_roots = [x["obj"] for x in rng.sample(pool, min(2, (remaining-count)//27))]
     else:
         next_roots = None
+        memory.family_refs[topic]=family.reference_pool(pool,r)
+        lineage=dict(family=family.family(band),arm=arm,source_round=max(0,r-len(bands)),tiers=list(tiers))
     return samples, dict(
         unique=count,
         solver_samples=count * 8,

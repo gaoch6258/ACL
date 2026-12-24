@@ -135,7 +135,7 @@ def main():
     from family import variant
     arm = variant()
     if arm:
-        assert window and scoped and bench in ("erdos","omega6") and __debug__
+        assert scoped and bench in ("erdos","omega6") and __debug__
     budget = 29997 if window else 30000
     memory = Memory()
     stale = 0

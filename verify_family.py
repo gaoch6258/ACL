@@ -7,23 +7,24 @@ from field_budget import BANDS
 from verify_omega_p0 import CPU
 from family import validate,expand_graph,choose
 
-def run(bench,arm):
+def run(bench,arm,window):
     os.environ["INA_FAMILY"]=arm
     env=create(bench,None)
     p=CPU();p.json_body="invalid"
     memory=Memory()
-    frontier=initial(env)
+    frontier=initial(env) if window else None
     history=[]
     for r in range(1,len(BANDS[bench])+2):
         if r==len(BANDS[bench])+1:
             memory,frontier=pickle.loads(pickle.dumps((memory,frontier)))
-        samples,row=cycle(p,env,NS(world=1),r,lambda _:None,29997-plan(True,r-1),frontier,memory,scoped=True)
+        samples,row=cycle(p,env,NS(world=1),r,lambda _:None,(29997 if window else 30000)-plan(window,r-1),frontier,memory,scoped=True)
         assert row["solver_samples"]==8*row["unique"]
         assert len(samples)==3 and all(abs(sum(t.weight for t in g)-1)<1e-6 for g in samples)
         frontier=row["next_frontier"]
         history.append(dict(row,round=r))
-    validate(json.loads(json.dumps(history)),arm)
-    print("SIMULATION_PASS",bench,arm,len(history),flush=True)
+    from family import validate_independent
+    (validate if window else validate_independent)(json.loads(json.dumps(history)),arm)
+    print("SIMULATION_PASS",bench,arm,"window" if window else "independent",len(history),flush=True)
     return history
 
 def checks():
@@ -60,4 +61,5 @@ def checks():
 if __name__=="__main__":
     checks()
     for bench in sys.argv[1:] or ["erdos","omega6"]:
-        for arm in ("uniform","feedback"):run(bench,arm)
+        for arm in ("uniform","feedback"):
+            for window in (False,True):run(bench,arm,window)

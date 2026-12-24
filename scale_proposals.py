@@ -24,6 +24,12 @@ def request(policy, b, root, numeric, n, slot=None):
             task += " " + cov.HINT[root.meta["band"]] + " Make one exercise."
             if root.meta["band"] in ("rank","det"):
                 task+=' Or write ["edit",source,operations]. Source is a matrix or a zero-based index in your attempts. Each operation ["r",i,j,k] adds k times row j to row i. Use "c" for columns or "entry" to add k to entry i,j. Indices start at zero, 1<=abs(k)<=9.'
+        if not b["prior"]:
+            task=task.replace(" or a zero-based index in your attempts","")
+            if isinstance(root.meta["band"],tuple):
+                task=task.split(" Write n then either")[0]+(
+                    ' Write n and choose "edges":[[u,v],...], "paths":[[u,v,w,...]] for consecutive edges '
+                    'or "cliques":[[u,v,w,...]] for all pairs. Design your own graph. No duplicate edges or loops. No solution.')
         prefix = root.meta["prefill"]
     for detail in (3, 1, 0):
         evidence = []

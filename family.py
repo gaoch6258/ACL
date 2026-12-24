@@ -143,3 +143,49 @@ def validate(rows,arm):
             for t in b["items"]:
                 assert 0<=t["consensus"]<=t["parse_count"]<=8
                 assert t["q"]==t["hits"]*(8-t["hits"])/16
+
+def reference_pool(pool,r):
+    # One entry per question, carrying only observed training success counts.
+    return list({t["key"]:dict(key=t["key"],obj=t["obj"],hits=t["hits"],round=r)
+                 for t in pool}.values())
+
+def references(bank,arm,r,agent):
+    if not bank:return [],"cold"
+    rng=random.Random(f"independent-17-{r}-{agent}")
+    choices=rng.sample(bank,len(bank))
+    extras=choices[:3]
+    options=choices[3:]
+    if not options:return extras,"limited"
+    tier="uniform"
+    if arm=="feedback":
+        for lo,label in ((3,"boundary"),(1,"mixed")):
+            eligible=[t for t in options if lo<=t["hits"]<=8-lo]
+            if eligible:
+                options,tier=eligible,label
+                break
+    # Put the controlled slot first, even if context forces a shorter history.
+    return [options[0],*extras],tier
+
+def validate_independent(rows,arm):
+    for r,z in enumerate(rows,1):
+        band=z["band"]
+        period=len(BANDS["erdos" if isinstance(band,list) else "omega6"])
+        src=max(0,r-period)
+        assert z["roots"]==[[],[],[]] and z["next_frontier"] is None
+        prev=rows[src-1] if src else None
+        if prev:assert prev["band"]==band
+        bank=reference_pool([t for b in prev["sets"] if b["depth"]==2 for t in b["items"]],src) if src else []
+        tiers=[]
+        for i in range(3):
+            refs,tier=references(bank,arm,r,i)
+            tiers.append(tier)
+            batches=[b for b in z["sets"] if b["author"]==i]
+            assert [len(b["prior"]) for b in batches]==[0,1,1,1,1]
+            source=next(b for b in z["sets"] if b["author"]==(i-1)%3 and b["depth"]==1)
+            assert [b["prior"][0] for b in batches[1:]]==[x["key"] for x in source["items"]]
+            for b in batches:
+                assert b["refs"]==refs and len(b["items"])==4
+                for t in b["items"]:
+                    assert 0<=t["consensus"]<=t["parse_count"]<=8
+                    assert t["q"]==t["hits"]*(8-t["hits"])/16
+        assert z["lineage"]==dict(family=family(band),arm=arm,source_round=src,tiers=tiers)
