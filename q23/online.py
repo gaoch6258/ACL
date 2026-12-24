@@ -5,7 +5,10 @@ import torch
 from runtime import Engine, OUT, CAP, save
 LORA = os.environ.get('GB_LORA') == '1'
 if LORA:
-    from lora_online import Online, OPTIONS
+    if os.getenv("SOC_PPO")=="1":
+        from soc_ppo import Online, OPTIONS, probe
+    else:
+        from lora_online import Online, OPTIONS
 else:
     from optimizer import Online
 from play import initialize, azr, skill_round, revise
@@ -73,6 +76,8 @@ BUDGET=30_000
 
 def main(m,b,smoke=False):
     assert m in ('azr','skill','rzero','grsp','sqlm','gate','gzero','cp','vd') and b in CAP
+    soc_ppo=os.getenv("SOC_PPO")=="1"
+    if soc_ppo:assert LORA and m=="gate" and os.getenv("GB_Q23")=="4"
     OUT.mkdir(parents=True,exist_ok=True)
     config=dict(method=m,bench=b,seed=17,cap=CAP[b],G=8,lr=1e-6,kl=.001,temperature=.8,questions=BUDGET,smoke=smoke)
     if LORA:
@@ -85,7 +90,7 @@ def main(m,b,smoke=False):
             config.update(retention=ALPHA[os.environ['GB_Q23']],votes=VOTES,labels='environment',
                           curriculum_window=[.3,.7],proposals=16,curriculum_candidates=32)
         if m=='gate':
-            config.update(revision='soc-exec-hard-v2',pool_cap=16384,seed_target=32,
+            config.update(revision=OPTIONS.get('revision','soc-exec-hard-v2'),pool_cap=16384,seed_target=32,
                           difficulty=8,proposer_group=16,solver_reward='binary')
         if m == 'azr':
             global initialize, azr
@@ -107,6 +112,7 @@ def main(m,b,smoke=False):
     e=Engine()
     e.limit_eval = (m=='vd')
     f=Online(e,m in ('rzero','skill','grsp','cp','gzero','vd'))
+    if soc_ppo and smoke:probe(e,f,e.chat('Give an example of a small integer.'))
     e.epoch='cold/'
     st=f.restore()
     if not st:
@@ -123,7 +129,7 @@ def main(m,b,smoke=False):
         t=time.monotonic()
         e.epoch=str(st['step'])+'/'
         before=st['q']
-        rows,detail=one(e,f,m,b,st,min(2 if smoke else 32,BUDGET-before))
+        rows,detail=one(e,f,m,b,st,min(2 if smoke and not soc_ppo else 32,BUDGET-before))
         solver=[s for s in rows if s['role'].startswith('solver')]
         n=len(detail['results'])
         assert len(solver)==8*n and n<=BUDGET-before
@@ -154,7 +160,16 @@ def main(m,b,smoke=False):
             raise RuntimeError('no solver groups for 64 rounds')
         interval=1000 if LORA and b=='omega6' else 1024
         due=st['q']//interval>before//interval or st['q']==BUDGET
-        if smoke:
+        if soc_ppo and smoke:
+            f.snapshot(st)
+            assert f.restore(verify=True)==st
+            if start_step==0:
+                print('SOC_RELOAD_REQUIRED')
+                return
+            from soc_trial import accept
+            if accept(OUT,st):return
+            if st['step']>=10:raise RuntimeError('SoC trial needs review')
+        elif smoke:
             if f.steps['solver'] and not (OUT/'ckpt/latest.json').exists():
                 f.snapshot(st)
                 assert f.restore(verify=True)==st

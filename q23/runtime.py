@@ -55,7 +55,7 @@ class Engine:
         started=time.time()
         inp=[self.tok.encode(x,add_special_tokens=False) for x in prompts]
         assert max(map(len,inp))+cap<=6144,(tag,max(map(len,inp)),cap)
-        params=[SamplingParams(n=n,temperature=0 if greedy else .8,max_tokens=cap,
+        params=[SamplingParams(n=n,temperature=0 if greedy else (1. if os.getenv("SOC_PPO")=="1" else .8),max_tokens=cap,
                                stop=['</answer>'] if prompts[i].endswith('<answer>\n(1)') else None,
                                include_stop_str_in_output=True,seed=(int(key[:7],16)+i),stop_token_ids=[151645,151643]) for i in range(len(inp))]
         engine=self.llm.llm_engine
