@@ -44,6 +44,7 @@ edit('runtime',"        outs=self.llm.generate([dict(prompt_token_ids=x) for x i
         finally:
             sc.max_num_seqs=n0
         preempt=sched[0].num_cumulative_preemption-before""")
+edit('runtime',"prompts[i].endswith('<question>')","tag.split('/')[-1] in ('generate','regenerate')")
 edit('runtime','info=dict(tag=tag,model=',"""info=dict(tag=tag,preemptions=preempt,before=n0,limit=limit,restored=sc.max_num_seqs,
                   truncated=sum(x['stop']=='length' for r in rows for x in r),model=""")
 edit('runtime',"else ['</answer>'] if prompts[i].endswith('<answer>\\n(1)') else None","else ['</answer>'] if tag.split('/')[-1] in ('generate-hard','regenerate-hard','solver') else None")

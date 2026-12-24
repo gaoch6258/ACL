@@ -10,12 +10,13 @@ Call: f([3,-1,2])
 'erdos':"""Create an undirected graph as JSON with nodes 1 to n, n from 4 to 18. List distinct edges between different nodes. Choose exactly one task: "components" (connected component count), "diameter" (only connected graphs), "triangles" (triangles containing a target). Supply integer "target" only for triangles.
 <question>{"n":6,"edges":[[1,2],[2,3],[1,3],[3,4],[4,5],[5,6]],"task":"triangles","target":3}</question><hint>Check which pairs of neighbors are joined to each other.</hint>"""}
 def prompt(b):
-    return """Invent a new complete problem, following the example format. Use only the two tags. Change the structure and inputs. All facts and the task belong in the question. The hint must be one short English strategy sentence without digits, literals, solution, questions or new facts.\n"""+EX[b]+'\nNow write a different instance.'
+    return """Invent a new complete problem, following the example format. Use only the two tags. Change the structure and inputs. All facts and the task belong in the question. The hint must be one short English strategy sentence without digits, literals, solution, questions or new facts.\n"""+EX[b]+'\nUse precisely this layout, including the concrete inputs and the closing tags. Keep the hint brief.'
 def check(ok,why):
     if not ok:raise ValueError(why)
 def program(q):
     s=q.replace(chr(96)*3+'python','').replace(chr(96)*3,'').strip()
-    m=re.fullmatch(r'(.+?)\n\s*(?:Call\s*:\s*)?(f\s*\(.*\))\s*',s,re.S|re.I)
+    s=re.sub(r'\n(?:Call\s*:\s*)?print\((f\(.*\))\)\s*$',r'\nCall: \1',s,flags=re.I)
+    m=re.fullmatch(r'(.+?)\n\s*(?:(?:#\s*)?(?:(?:example|function)\s+)?(?:call|input|output|test)\s*:\s*|(?:result|ans|output)\s*=\s*)?(f\s*\(.*\))\s*',s,re.S|re.I)
     check(m,'missing_call')
     t=ast.parse(textwrap.dedent(m[1]).strip())
     check(len(t.body)==1 and isinstance(t.body[0],ast.FunctionDef),'not_function')

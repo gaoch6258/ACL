@@ -18,11 +18,12 @@ def rewards(qs,ds,valid):
 
 def sample(e,f,b,tag,n,count):
     f.serve('proposer')
-    p=e.chat(prompt(b))+'<question>'
+    prefix='<question>\ndef f(' if b=='crux' else '<question>{"n":'
+    p=e.chat(prompt(b))+prefix
     g=e.gen(tag,[p],n,768)[0]
     valid=[];meta=[];reject=Counter()
     for i,a in enumerate(g):
-        q,h=extract_qh('<question>'+a['y'])
+        q,h=extract_qh(prefix+a['y'])
         if not q or not h or a['stop']=='length':
             reject['format']+=1;continue
         try:s,x,fam=canonical(b,q,h)
@@ -31,8 +32,8 @@ def sample(e,f,b,tag,n,count):
             reject[reason if reason.isidentifier() and len(reason)<25 else 'syntax']+=1;continue
         valid.append((i,s,h));meta.append((x,fam))
     f.serve()
-    ps=[e.chat(ask(b,q)) for _,q,_ in valid]
-    hs=[e.chat(ask(b,q,h)) for _,q,h in valid]
+    ps=[e.chat(ask(b,q))+'Intermediate values:' for _,q,_ in valid]
+    hs=[e.chat(ask(b,q,h))+'Intermediate values:' for _,q,h in valid]
     hard=e.gen(tag+'-hard',ps,count,CAP[b]) if ps else []
     ds=f.delta(ps,hs,hard)
     assert all(math.isfinite(v) for v in ds.values())
