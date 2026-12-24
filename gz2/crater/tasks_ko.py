@@ -36,6 +36,7 @@ def clean(b,x):
             check(type(s)==str and 0<len(s)<=180 and re.fullmatch('[A-Ja-z !=()]+',s),'statement')
             t=ast.parse(s.strip(),mode='eval')
             check(any(isinstance(n,ast.Name) for n in ast.walk(t)) and not any(isinstance(n,ast.Constant) for n in ast.walk(t)),'nonlogical')
+            check(all(n.id in x for n in ast.walk(t) if isinstance(n,ast.Name)),'unknown_speaker')
             logic(s,x)
             out[k]=ast.unparse(t.body)
         return out

@@ -23,7 +23,7 @@ sha256sum -c files.sha >/dev/null
 nvidia-smi -i "$CUDA_VISIBLE_DEVICES" --query-gpu=name,uuid,memory.total --format=csv,noheader >"$out/gz2.gpu"
 grep -qi A100 "$out/gz2.gpu"
 # Keep trial and formal GPU settings identical. No global scheduler changes.
-if ((KV_BLOCKS==1300));then export MAX_SEQ=24;elif ((KV_BLOCKS==3950));then export MAX_SEQ=64;else export MAX_SEQ=96;fi
+if ((KV_BLOCKS==1300));then export MAX_SEQ=32;elif ((KV_BLOCKS==3950));then export MAX_SEQ=64;else export MAX_SEQ=96;fi
 python test_ko.py
 trial=$(mktemp -d "$out/pilot.XXXXXXXX")
 export GB_OUT=$trial
