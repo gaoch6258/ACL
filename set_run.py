@@ -131,6 +131,10 @@ def main():
     scheme = os.getenv("INA_SCHEME", "independent")
     assert scheme in ("independent", "window")
     window = scheme == "window"
+    import omega_lineage
+    arm = omega_lineage.version()
+    if arm:
+        assert window and large and bench == "omega6" and __debug__
     budget = 29997 if window else 30000
     memory = Memory()
     stale = 0
@@ -146,7 +150,7 @@ def main():
     cfg = load(
         f"configs/mt_o1_{bench}.yaml",
         [
-            ("name=scale8-" if large else "name=scale-" if scoped else "name=set-") + bench + "-" + scheme + "-" + stage,
+            ("name=omega-"+arm+"-" if arm else "name=scale8-" if large else "name=scale-" if scoped else "name=set-") + bench + "-" + scheme + "-" + stage,
             "policy.model=" + str(Path(os.environ["INA_MODEL"]).resolve()),
             "solve.probes=[]",
             "policy.updates_per_round=1",
@@ -205,6 +209,10 @@ def main():
     if scoped:
         for f in ("omega_coverage.py","scale_proposals.py","field_syntax.py","field_env.py","field_base.py","field_budget.py"):
             meta["sources"][f] = hashlib.sha256(Path(f).read_bytes()).hexdigest()
+    if arm:
+        meta["omega_version"] = arm
+        meta["eval_max_seqs"] = 24
+        meta["sources"]["omega_lineage.py"] = hashlib.sha256(Path("omega_lineage.py").read_bytes()).hexdigest()
     parent = set_p0.lineage(meta, bench, scheme)
     offset = meta.get("continuation", {}).get("round", 0)
     warm = meta.get("initialization")
@@ -328,8 +336,7 @@ def main():
             print("INA_SAVE", r, q, [z["calls"] for z in rng], pending, flush=True)
         comm.barrier()
 
-    def assess():
-        nonlocal pending
+    def evaluate_agents():
         if scoped:
             mirror.flush()
         before = router.counts()
@@ -375,6 +382,16 @@ def main():
                 }
             ),
         )
+        return row
+
+    def assess():
+        nonlocal pending
+        if arm:
+            with omega_lineage.eval_only(policy) as info:
+                row = evaluate_agents()
+            row.update(info)
+        else:
+            row = evaluate_agents()
         history.append(row)
         if comm.is_main:
             atomic(out / "evals.jsonl", "".join(json.dumps(x) + "\n" for x in history))

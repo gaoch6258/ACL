@@ -62,6 +62,10 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory, *, scoped=Fal
         bands = BANDS[e.name]
         band = bands[(r-1) % len(bands)]
         mode = "code_o" if e.name == "crux" else band if e.name == "omega6" else e.name
+    import omega_lineage
+    arm = omega_lineage.version()
+    if arm:
+        assert window and scoped and e.name == "omega6"
     topic = (mode, band) if scoped else mode
     count = plan(window, r) - plan(window, r - 1)
     assert 0 < count <= remaining and comm.world == 1
@@ -343,7 +347,7 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory, *, scoped=Fal
         credit("A3", b["items"])
 
     def utility(batch):
-        return mean([x["reward"] for x in batch])
+        return mean([x["q" if arm == "v3" else "reward"] for x in batch])
 
     future = []
     records = []
@@ -419,6 +423,13 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory, *, scoped=Fal
         coverage = omega_coverage.summarize(band, new)
         assert all(coverage.get(k,0) >= len(recs) for k in omega_coverage.SLOTS[band])
     fail = sum(reasons.values())
+    lineage = None
+    if arm:
+        next_roots, lineage = omega_lineage.advance(memory,r,band,frontier,pool,rng,remaining-count)
+    elif window:
+        next_roots = [x["obj"] for x in rng.sample(pool, min(2, (remaining-count)//27))]
+    else:
+        next_roots = None
     return samples, dict(
         unique=count,
         solver_samples=count * 8,
@@ -440,10 +451,7 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory, *, scoped=Fal
             [dict(key=x["key"], hits=x["hits"], obj=x["obj"]) for x in roots[i]]
             for i in AG
         ],
-        next_frontier=[
-            x["obj"] for x in rng.sample(pool, min(2, (remaining - count) // 27))
-        ]
-        if window
-        else None,
+        next_frontier=next_roots,
+        lineage=lineage,
         sets=records,
     )
