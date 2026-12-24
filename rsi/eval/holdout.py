@@ -8,6 +8,32 @@ from pathlib import Path
 from rsi.policy.policy import Gen
 
 
+def _online_holdout(policy, gens, out, round_, questions, split):
+    """Single-card INA on vLLM V0. This is not the native U24 evaluator."""
+    sched, = policy.backend.llm.llm_engine.scheduler
+    cfg = sched.scheduler_config
+    old = cfg.max_num_seqs
+    before = sched.num_cumulative_preemption
+    if old < 24:
+        raise RuntimeError(f"Unexpected INA training scheduler limit {old}")
+    try:
+        cfg.max_num_seqs = 24
+        outputs = policy.generate(gens)
+    finally:
+        cfg.max_num_seqs = old
+    delta = sched.num_cumulative_preemption - before
+    event = dict(protocol="ina-online24-v1", round=round_, questions=questions,
+                 agent=out.name, split=split, requests=len(gens), max_seqs=24,
+                 preemptions=delta, train_max_seqs=old, restored=cfg.max_num_seqs,
+                 complete=len(outputs) == len(gens) and all(len(o) == 1 for o in outputs))
+    print("INA_EVAL24", json.dumps(event, sort_keys=True), flush=True)
+    with (out / 'online24.jsonl').open('a') as f:
+        f.write(json.dumps(event) + '\n')
+    if delta or not event["complete"] or cfg.max_num_seqs != old:
+        raise RuntimeError(f"Unverified INA holdout; preserve pending checkpoint: {event}")
+    return outputs
+
+
 def evaluate(env, policy, comm, splits, max_tokens, out: Path, round_: int, questions: int, limit: int = 0, archive=False) -> dict:
     results = {}
     for split in splits:
@@ -15,7 +41,10 @@ def evaluate(env, policy, comm, splits, max_tokens, out: Path, round_: int, ques
         tasks = tasks[:limit] if limit else tasks          # probes: a fixed prefix subset
         mine = list(range(comm.rank, len(tasks), comm.world))
         gens = [Gen(policy.render(env.solver_prompt(tasks[i])), 1, max_tokens, greedy=True) for i in mine]
-        outs = policy.generate(gens)
+        if os.getenv("INA_FIELD") == "1" and os.getenv("INA_SCHEME") in ("window", "independent"):
+            outs = _online_holdout(policy, gens, out, round_, questions, split)
+        else:
+            outs = policy.generate(gens)
         local = [(tasks[i].key, bool(env.grade(tasks[i], o[0][1]).correct), bool(o[0][2])) for i, o in zip(mine, outs)]
         if archive:
             chunks = comm.all_gather([(i, item, o[0][1]) for i, item, o in zip(mine,local,outs,strict=True)])
