@@ -13,12 +13,12 @@ def credit(variant, rows):
     assert variant in ("A1", "A2", "A3")
     assert 1 <= len(rows) <= 8
     for i, r in enumerate(rows):
-        r["q"] = quality(r["hits"]) if r["valid"] else 0.0
+        r["q"] = r.get("utility", quality(r["hits"])) if r["valid"] else 0.0
         r["copy_penalty"] = max(0.0, (r["reference_similarity"] - 0.8) * 5.0)
     for i, r in enumerate(rows):
         m = max(
             (
-                s * rows[j]["q"]
+                s * max(0., rows[j]["q"])
                 for j, s in r["neighbors"]
                 if j != i and i // 4 == j // 4
             ),
@@ -30,7 +30,7 @@ def credit(variant, rows):
         elif variant != "A1" and r["copy"]:
             reward = -0.5
         else:
-            reward = 0.1 + r["q"] * (1 - (0.5 * m if variant == "A3" else 0.0))
+            reward = 0.1 + r["q"] - max(0., r["q"]) * (0.5 * m if variant == "A3" else 0.0)
             if variant != "A1":
                 reward -= 0.3 * r["copy_penalty"]
         r["reward"] = reward

@@ -50,10 +50,31 @@ class VLLMBackend(Backend):
         if prefix_caching is None:
             import torch
             prefix_caching = torch.cuda.get_device_capability()[0] >= 8
+        self.native = os.getenv("INA_NATIVE") == "1"
+        extra = {}
+        if self.native:
+            assert not prefix_caching and max_model_len == 4096 and dtype=="bfloat16"
+            extra.update(max_num_seqs=24, tensor_parallel_size=1)
         self.llm = LLM(model=model, dtype=dtype, enable_lora=True, max_lora_rank=lora_rank, max_loras=int(os.getenv("RSI_MAX_LORAS","1")),
                        gpu_memory_utilization=gpu_memory_utilization, max_model_len=max_model_len,
                        enforce_eager=enforce_eager, enable_sleep_mode=sleep_mode, seed=seed,
-                       enable_prefix_caching=prefix_caching)
+                       enable_prefix_caching=prefix_caching, **extra)
+        if self.native:
+            engine=self.llm.llm_engine
+            cfg=engine.cache_config
+            sched=engine.scheduler_config
+            self.scheduler,=engine.scheduler
+            assert sched.max_num_seqs==24 and not cfg.enable_prefix_caching
+            assert engine.model_config.hf_config.model_type=="qwen3"
+            blocks=cfg.num_gpu_blocks
+            required=24*((max_model_len+cfg.block_size-1)//cfg.block_size+1)
+            self.capacity=dict(blocks=blocks,required=required,block_size=cfg.block_size,
+                               max_num_seqs=sched.max_num_seqs,max_model_len=max_model_len,
+                               max_num_batched_tokens=sched.max_num_batched_tokens,prefix=False)
+            print("INA_KV",self.capacity,flush=True)
+            if blocks*.98<required:
+                raise RuntimeError("insufficient KV capacity for 24 full sequences")
+            self.check_preemption()
         self.eos_ids = eos_ids
         self.lora = None
         self.seed = seed
@@ -61,6 +82,11 @@ class VLLMBackend(Backend):
         # Only token ids and finish reasons are consumed. Policy.decode handles
         # text once, after generation. Direct has no textual stop conditions.
         self.token_only = os.getenv("RSI_TOKEN_ONLY") == "1"
+
+    def check_preemption(self):
+        if self.scheduler.num_cumulative_preemption != 0:
+            raise RuntimeError("KV preemption detected, stopping before optimizer/eval commit")
+        return 0
 
     def load_adapter(self, path, version):
         from vllm.lora.request import LoRARequest
@@ -86,7 +112,17 @@ class VLLMBackend(Backend):
                 kw.update(allowed_token_ids=r.allowed_ids, min_tokens=r.fixed_length, max_tokens=r.fixed_length)
             prompts.append(TokensPrompt(prompt_token_ids=r.prompt_ids))
             params.append(SamplingParams(**kw))
-        outs = self.llm.generate(prompts, params, lora_request=self.lora, use_tqdm=False)
+        if self.native:
+            self.check_preemption()
+            spans = native_spans(requests)
+        else:
+            spans = [(0,len(prompts))]
+        outs=[]
+        for start,end in spans:
+            outs.extend(self.llm.generate(prompts[start:end], params[start:end], lora_request=self.lora, use_tqdm=False))
+            if self.native:
+                self.check_preemption()
+        assert len(outs)==len(requests)
         return [[Sample(list(c.token_ids), c.finish_reason == 'length') for c in o.outputs] for o in outs]
 
     def sleep(self):
@@ -186,3 +222,21 @@ def choice_ids(tokenizer, choice: Choice) -> list[int]:
             raise ValueError(f'choice option {opt!r} is not a single token')
         ids.append(enc[0])
     return ids
+
+def native_spans(requests):
+    """V0 forks n-way prompts. Keep the expanded training batch within U24.
+    Greedy evaluation retains the original single continuous scheduler queue."""
+    start=count=0
+    spans=[]
+    greedy=all(r.greedy and r.n==1 for r in requests)
+    for i,r in enumerate(requests):
+        if not 0<r.n<=24 or len(r.prompt_ids)+r.max_tokens>4096:
+            raise ValueError("request exceeds native concurrency or context")
+        if not greedy and count+r.n>24:
+            spans.append((start,i))
+            start=i
+            count=0
+        count+=r.n
+    if requests:
+        spans.append((start,len(requests)))
+    return spans

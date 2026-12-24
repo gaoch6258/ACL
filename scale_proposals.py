@@ -39,7 +39,10 @@ def request(policy, b, root, numeric, n, slot=None):
                 row["your_answers_correctness_count"] = x["experience"][:detail]
             evidence.append(row)
         history = [dict(problem=x["obj"], correct_out_of_8=x["hits"]) for x in b["refs"][:detail+1 if detail else 0]]
-        msg = GOAL + "\n"
+        msg = b.get("goal", GOAL) + "\n"
+        if "draft" in b:
+            msg += ("Revise your draft into one new exercise. Retain the underlying skill, change the reasoning. Draft: "
+                    + json.dumps(b["draft"],separators=(",",":")) + "\n")
         if history:
             msg += "Earlier training examples: " + json.dumps(history, separators=(",", ":")) + "\n"
         if evidence:
@@ -50,7 +53,7 @@ def request(policy, b, root, numeric, n, slot=None):
         prompt = policy.render([dict(role="user", content=msg)]) + prefix
         if len(policy.encode(prompt)) + width <= 4096:
             return Gen(prompt, n, width, choice, 0.8)
-    if root.meta["band"][0] in ("diameter","components","triangles"):
+    if "draft" not in b and isinstance(root.meta["band"], tuple) and root.meta["band"][0] in ("diameter","components","triangles"):
         # Never refer to an invisible parent. Only parent 0 is retained in a short request.
         evidence=evidence[:1]
         msg=GOAL+"\nYour attempts (only parent 0 available): "+json.dumps(evidence,separators=(",",":"))+"\n"+task
@@ -69,21 +72,23 @@ def fill(policy, e, mode, band, agent, batches, reasons, stats):
     p0 = e.name == "omega6"
     for b in batches:
         if p0:
-            b["needs"] = [*cov.SLOTS[band], "open"]
+            b["needs"] = [b["target"]] if "target" in b else [*cov.SLOTS[band], "open"]
         b["anchors"].append(dict(obj=demo, sig=signature(e.name, demo)))
         b["rejected"] = Counter()
     for attempt in range(12):
-        jobs = [b for b in batches if len(b["items"]) < 4]
+        jobs = [b for b in batches if len(b["items"]) < b.get("width",4)]
         if not jobs:
             return
         numeric = attempt >= 2
         channel = "digits" if numeric else "json"
-        n = 8 if not numeric else 16 if attempt == 2 else 32
+        n = 8 if not numeric else 16 if attempt == 2 else 16
         if numeric and p0:
             jobs = [(b, key) for b in jobs for key in b["needs"]]
             n = 4 if attempt == 2 else 12
         else:
             jobs = [(b, "open" if p0 else None) for b in jobs]
+        if jobs[0][0].get("width") == 1:
+            n = 2 if not numeric else 4 if attempt == 2 else 8
         gens = [request(policy, b, root, numeric, n, slot) for b, slot in jobs]
         for (b, slot), g, draws in zip(jobs, gens, policy.generate(gens), strict=True):
             pid = policy.encode(g.prompt)
@@ -126,7 +131,7 @@ def fill(policy, e, mode, band, agent, batches, reasons, stats):
                     if len(b["errors"]) < 4:
                         b["errors"].append(seq)
                     continue
-                if len(b["items"]) >= 4:
+                if len(b["items"]) >= b.get("width",4):
                     stats[channel+"_surplus"] += 1
                     continue
                 if p0:
@@ -136,6 +141,7 @@ def fill(policy, e, mode, band, agent, batches, reasons, stats):
                         # Well-formed but out of quota: never assign an invalidity penalty.
                         stats[channel+"_offslot"] += 1
                         continue
+                    t["target"] = target
                     b["needs"].remove(target)
                     stats["slot_"+target] += 1
                 sim = [sims(e.name, t, x) for x in b["anchors"]]

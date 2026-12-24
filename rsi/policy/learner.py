@@ -229,7 +229,8 @@ class Learner:
             norm = math.sqrt(float(torch.stack([t.pow(2).sum() for t in ts]).sum()))
             self.last_role_norms[r] = norm
             if norm > 0 and math.isfinite(norm) and total > 0:
-                scale = allw[r] / total / norm
+                share = self.role_shares[r] if hasattr(self, "role_shares") else allw[r] / total
+                scale = share / norm
                 if self.fast:
                     # Keep multiply and add separate, including float32 rounding.
                     torch._foreach_add_(list(combined.values()), torch._foreach_mul(ts, scale))

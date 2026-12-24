@@ -1,0 +1,460 @@
+import os, sys
+
+if (
+    len(os.environ["CUDA_VISIBLE_DEVICES"].split(",")) != 1
+    or int(os.getenv("WORLD_SIZE", 1)) != 1
+):
+    raise RuntimeError("Select exactly one GPU with launch_native.sh")
+import json, signal, random, time, copy, hashlib, shutil, math
+from pathlib import Path
+
+stopping = False
+
+
+def stop(*_):
+    global stopping
+    stopping = True
+
+
+signal.signal(signal.SIGTERM, stop)
+import torch, numpy as np
+from rsi.core.comm import Comm
+from rsi.core.config import load
+from rsi.policy.learner import Learner
+import set_env as tasks
+from native_cycle import cycle, ARMS, ROLES
+from field_base import BasePolicy, BaseKnights
+from rsi.train.local_ckpt import LocalMirror
+from set_memory import Memory
+from rsi.eval.holdout import evaluate
+
+names = ["default", "agentB", "agentC"]
+
+
+def atomic(p, obj, binary=False):
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    with tmp.open("wb") as f:
+        if binary:
+            torch.save(obj, f)
+        else:
+            f.write(
+                (
+                    obj if isinstance(obj, str) else json.dumps(obj, allow_nan=False)
+                ).encode()
+            )
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, p)
+
+
+def actors(cfg):
+    torch.manual_seed(17)
+    a = Learner(cfg.policy, cfg.propose.temperature)
+    group = [a]
+    for i in [1, 2]:
+        torch.manual_seed(17 + i)
+        a.model.add_adapter(names[i], copy.deepcopy(a.model.peft_config["default"]))
+        a.model.set_adapter(names[i])
+        b = copy.copy(a)
+        b.params = {k: v for k, v in a.model.named_parameters() if v.requires_grad}
+        assert len(b.params) == len(a.params) and all(
+            "." + names[i] + "." in k for k in b.params
+        )
+        for v in b.params.values():
+            v.data = v.data.float()
+        b.opt = torch.optim.AdamW(
+            b.params.values(), lr=cfg.policy.lr, weight_decay=0.0, fused=True
+        )
+        b._role_grads, b._role_weight, b.last_role_norms = {}, {}, {}
+        group.append(b)
+    assert len({id(v) for b in group for v in b.params.values()}) == 3 * len(a.params)
+    a.model.set_adapter("default")
+    return group
+
+
+class Router:
+    def __init__(self, group, policy, comm):
+        self.group, self.policy, self.comm = group, policy, comm
+        self.be = policy.backend
+        self.calls = [0] * 3
+        self.active = None
+
+    def counts(self):
+        if self.active is not None:
+            self.calls[self.active] = self.be.calls
+        return self.calls.copy()
+
+    def select(self, i):
+        assert i in (0, 1, 2)
+        self.counts()
+        self.active = i
+        self.be.seed = 17 + i + 10000 * self.comm.rank
+        self.be.calls = self.calls[i]
+        self.be.lora = self.requests[i]
+        self.policy.learner = self.group[i]
+
+    def publish(self, version):
+        path = self.policy._dir / f"v{version}"
+        self.group[0].model.save_pretrained(
+            str(path), safe_serialization=True, selected_adapters=names
+        )
+        requests = []
+        for i, name in enumerate(names):
+            dest = path / name if i else path
+            assert (dest / "adapter_model.safetensors").is_file()
+            self.be.load_adapter(str(dest), 3 * version + i)
+            requests.append(self.be.lora)
+        self.comm.barrier()
+        self.policy.version = version
+        self.requests = requests
+        self.select(0)
+        if version >= 2:
+            shutil.rmtree(self.policy._dir / f"v{version - 2}", ignore_errors=True)
+
+
+def zero_signature(out):
+    paths=sorted((out/"assess"/"q000000").glob("*/eval/*.json"))
+    assert paths
+    return {p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+
+
+def main():
+    from importlib.metadata import version
+    assert __debug__ and os.environ["INA_NATIVE"]=="1" and os.environ["VLLM_USE_V1"]=="0"
+    cache=Path(os.environ["RSI_NODE_CACHE"])
+    versions={k:version(k) for k in ("vllm","torch","transformers","peft")}
+    assert {k:v.split("+")[0] for k,v in versions.items()}==dict(
+        vllm="0.8.5.post1",torch="2.6.0",transformers="4.51.1",peft="0.14.0"),versions
+    import vllm
+    from vllm.model_executor.models.qwen3 import Qwen3ForCausalLM
+    assert Qwen3ForCausalLM.__module__=="vllm.model_executor.models.qwen3"
+    assert Path(vllm.__file__).resolve().is_relative_to(cache.resolve())
+    assert not any("overlay" in p for p in sys.path) and "rsi.policy.vllm_qwen3" not in sys.modules
+    print("INA_NATIVE",versions,vllm.__file__,flush=True)
+    stage, limit, path = sys.argv[1:]
+    limit = int(limit)
+    out = Path(path)
+    assert stage in ("formal", "trial")
+    bench = os.getenv("INA_BENCH", "crux")
+    assert bench in tasks.SIZES
+    arm=os.environ["INA_ARM"]
+    special=ARMS[arm][2]
+    assert arm!="V6" or bench in ("crux","omega6")
+    budget=30000
+    memory = Memory()
+    stale = 0
+    comm = Comm()
+    assert comm.world == 1 and torch.cuda.device_count() == 1
+    expected = os.environ["INA_EXPECTED_UUID"].removeprefix("GPU-").lower()
+    assert (
+        str(torch.cuda.get_device_properties(0).uuid).removeprefix("GPU-").lower() == expected
+    )
+    formal = stage == "formal"
+    assert (formal and not limit) or (not formal and limit > 0)
+    cfg = load(
+        f"configs/mt_o1_{bench}.yaml",
+        [
+            "name=native-"+arm+"-"+bench+"-"+stage,
+            "policy.model=" + str(Path(os.environ["INA_MODEL"]).resolve()),
+            "solve.probes=[]",
+            "policy.updates_per_round=1",
+            "policy.train_token_budget=4096",
+            "policy.dtype=bf16",
+            "policy.sleep_between_phases=false",
+            "policy.gpu_memory_utilization=0.44",
+            "policy.prefix_caching=false",
+            "policy.gradient_checkpointing=false",
+            "policy.lr=0.00001",
+            f"run.question_budget={budget}",
+            "run.seed=17",
+            "run.eval_every_questions=1024",
+            "run.save_every=4",
+            "run.eval_limit=" + ("0" if formal else "32"),
+        ],
+    )
+    pc = cfg.policy
+    assert pc.role_balance and (pc.lora_rank,pc.lora_alpha)==(16,32)
+    data=str(cache/cfg.env.data_dir)
+    env=BaseKnights(data_dir=data) if bench=="knights" else tasks.create(bench,data)
+    assert pc.model==str(cache/"models"/"Qwen3-4B-Base")
+    sizes = tasks.SIZES[bench]
+    assert all(len(env.holdout(k)) == n for k, n in sizes.items())
+    sources = list(Path("rsi").rglob("*.py")) + list(Path(".").glob("*.py"))
+    meta=dict(arm=arm,special=special,versions=versions,config=cfg.to_dict(),seeds=[17,18,19],
+              world=1,eval_max_seqs=24,train_max_seqs=24,
+              sources={str(f):hashlib.sha256(f.read_bytes()).hexdigest() for f in sources})
+    if comm.is_main:
+        if (out / "config.json").exists():
+            assert json.loads((out / "config.json").read_text()) == meta
+        else:
+            atomic(out / "config.json", meta)
+    group = actors(cfg)
+    for i,b in enumerate(group):
+        b.role_shares={ROLES[i]:1.} if special else dict(inspire=.25,problem=.25,answer=.50)
+    policy=BasePolicy(pc,seed=17,learner=group[0])
+    policy.backend.eos_ids=[151645,151643]
+    atomic(out/"capacity.json",policy.backend.capacity)
+    mirror=LocalMirror(out,cache/"ckpt",3)
+    router = Router(group, policy, comm)
+    r = q = 0
+    history = []
+    pending = True
+    resume=mirror.resume_path()
+    if resume:
+        state=torch.load(resume,map_location="cpu",weights_only=False)
+        assert state["meta"]==meta
+        assert len(state["actors"]) == 3
+        r, q, history, pending = map(
+            state.get, ["round", "questions", "evals", "pending"]
+        )
+        assert r == state["version"]
+        memory = state["memory"]
+        stale = state["stale"]
+        assert q==60*r
+        if stale >= 8:
+            raise RuntimeError(
+                "checkpoint flagged for review after eight no-signal rounds"
+            )
+        for b, z in zip(group, state["actors"], strict=True):
+            assert z["adapter"].keys() == b.params.keys()
+            b.load_state(z["adapter"], z["optimizer"])
+        rng = state["rng"][comm.rank]
+        router.calls = rng["calls"]
+        random.setstate(rng["python"])
+        np.random.set_state(rng["numpy"])
+        torch.set_rng_state(rng["cpu"])
+        torch.cuda.set_rng_state(rng["gpu"])
+        saved_digests = state["digests"]
+        del state
+    else:
+        random.seed(17 + comm.rank)
+        np.random.seed(17 + comm.rank)
+        torch.manual_seed(17 + comm.rank)
+
+    def fingerprint():
+        return [
+            hashlib.sha256(
+                b"".join(v.detach().cpu().numpy().tobytes() for v in b.params.values())
+            ).hexdigest()
+            for b in group
+        ]
+
+    def check():
+        dig = fingerprint()
+        assert len(set(dig)) == 3 and all(z == dig for z in comm.all_gather(dig))
+        return dig
+
+    initial = check()
+    if resume:
+        assert initial == saved_digests
+        atomic(out/"resume.json",dict(round=r,questions=q,digests=initial))
+    router.publish(r)
+    print(
+        "INA_READY",
+        comm.rank,
+        r,
+        q,
+        router.counts(),
+        bool(resume),
+        [x[:10] for x in initial],
+        flush=True,
+    )
+
+    def save():
+        dig = check()
+        rng = comm.all_gather(
+            dict(
+                calls=router.counts(),
+                python=random.getstate(),
+                numpy=np.random.get_state(),
+                cpu=torch.get_rng_state(),
+                gpu=torch.cuda.get_rng_state(),
+            )
+        )
+        if comm.is_main:
+            name = f"round-{r:06d}.pt"
+            data = [
+                dict(adapter=b.adapter_state(), optimizer=b.opt.state_dict())
+                for b in group
+            ]
+            state = dict(meta=meta,actors=data,memory=memory,stale=stale,
+                         rng=rng,round=r,questions=q,version=r,evals=history,pending=pending,digests=dig)
+            mirror.save(name,state)
+            print("INA_SAVE", r, q, [z["calls"] for z in rng], pending, flush=True)
+        comm.barrier()
+
+    def evaluate_agents():
+        mirror.flush()
+        before = router.counts()
+        scores = {}
+        for label in ("C" if special else "ABC" if r else "A"):
+            i="ABC".index(label)
+            router.select(i)
+            policy.backend.calls = 0
+            dest = out / "assess" / f"q{q:06d}" / label
+            if comm.is_main:
+                dest.mkdir(parents=True, exist_ok=True)
+                (dest / "evals.jsonl").unlink(missing_ok=True)
+            scores[label] = evaluate(
+                env,
+                policy,
+                comm,
+                list(sizes),
+                env.solver_max_tokens,
+                dest,
+                r,
+                q,
+                limit=cfg.run.eval_limit,
+            )
+            assert all(
+                scores[label][k]["total"] == (cfg.run.eval_limit or n)
+                for k, n in sizes.items()
+            )
+            if "test" in sizes:
+                scores[label] = scores[label]["test"]
+            policy.backend.calls = before[i]
+        assert router.counts() == before
+        if not r and not special:
+            scores = dict.fromkeys("ABC", scores["A"])
+        row = dict(
+            round=r,
+            questions=q,
+            agents=scores,
+            mean_accuracy=(
+                sum(x["correct"] / x["total"] for x in scores.values()) / len(scores)
+                if "test" in sizes
+                else {
+                    k: sum(x[k]["correct"] / x[k]["total"] for x in scores.values()) / len(scores)
+                    for k in sizes
+                }
+            ),
+        )
+        return row
+
+    def assess():
+        nonlocal pending
+        tic=time.monotonic()
+        row=evaluate_agents()
+        row.update(eval_preemptions=policy.backend.check_preemption(),eval_max_seqs=24,
+                   sec=time.monotonic()-tic)
+        if not r:
+            sig=zero_signature(out)
+            if not formal:
+                assert evaluate_agents()=={k:v for k,v in row.items() if k in ("round","questions","agents","mean_accuracy")}
+                assert zero_signature(out)==sig
+            atomic(out/"zero.json",sig)
+        history.append(row)
+        if comm.is_main:
+            atomic(out / "evals.jsonl", "".join(json.dumps(x) + "\n" for x in history))
+            print("INA_EVAL", row, flush=True)
+        pending = False
+        save()
+
+    if pending:
+        assess()
+    while q < budget and (not limit or r < limit):
+        if any(comm.all_gather(stopping)):
+            save()
+            break
+        tic = time.monotonic()
+        args = (policy, env, comm, r + 1, router.select, budget - q)
+        samples,stats=cycle(*args,memory,arm)
+        stats["train_preemptions"]=policy.backend.check_preemption()
+        n = stats["unique"]
+        assert (
+            len(samples) == 3
+            and n == 60
+            and n <= budget - q
+            and stats["solver_samples"] == 8 * n
+        )
+        assert all(x == n for x in comm.all_gather(n))
+        gen = time.monotonic() - tic
+        updates = []
+        for i, b in enumerate(group):
+            b.model.set_adapter(names[i])
+            assert all(v.requires_grad for v in b.params.values())
+            train = b.accumulate(samples[i])
+            norm = b.step(comm)
+            assert math.isfinite(norm) and all(
+                map(math.isfinite, b.last_role_norms.values())
+            )
+            updates.append(dict(norm=norm, roles=b.last_role_norms.copy(), local=train))
+        stale = (
+            stale + 1
+            if not any(b["norm"] for b in updates) or not stats["mixed"]
+            else 0
+        )
+        stats["no_signal_streak"] = stale
+        train_sec = time.monotonic() - tic - gen
+        r += 1
+        old = q
+        q += n
+        router.publish(r)
+        times = comm.all_gather(
+            dict(
+                updates=updates,
+                generate=gen,
+                train=train_sec,
+                sec=time.monotonic() - tic,
+                peak_mib=torch.cuda.max_memory_allocated() // 1048576,
+                calls=router.counts(),
+            )
+        )
+        sec = max(x["sec"] for x in times)
+        row = dict(
+            stats,
+            round=r,
+            questions=q,
+            version=r,
+            ranks=times,
+            qph=3600 * n / sec,
+            valid_rate=1 - stats["invalid"] / max(stats["proposals"], 1),
+        )
+        if comm.is_main:
+            atomic(out / "rounds" / f"round-{r:06d}.json", row)
+            print(
+                "INA_ROUND",
+                r,
+                q,
+                n,
+                stats["mode"],
+                [round(z["norm"], 6) for z in updates],
+                round(sec, 2),
+                flush=True,
+            )
+        pending = (
+            old // 1024 != q // 1024
+            or q == budget
+            or (not formal and r == limit and r >= 2)
+        )
+        halted = any(comm.all_gather(stopping))
+        if stale >= 8:
+            save()
+            raise RuntimeError("eight consecutive rounds without usable signal")
+        if (
+            pending
+            or r % cfg.run.save_every == 0
+            or halted
+            or r == limit
+            or (formal and r <= 6)
+        ):
+            save()
+        if pending:
+            assess()
+        if halted:
+            break
+    comm.barrier()
+    mirror.close()
+    policy.close()
+    if q == budget and comm.is_main:
+        atomic(out / "DONE", dict(round=r, questions=q))
+    print("INA_EXIT", comm.rank, r, q, flush=True)
+    comm.barrier()
+
+
+if __name__ == "__main__":
+    main()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(0)
