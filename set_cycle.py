@@ -67,6 +67,12 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory, *, scoped=Fal
     assert 0 < count <= remaining and comm.world == 1
     rng = random.Random(f"set-17-{r}")
     hist = [memory.refs(topic, rng) for _ in range(len(frontier) if window else 1)]
+    import ancestor
+    assert scoped and window and e.name=="knights"
+    ancestry = None
+    if r>1:
+        frontier,ancestry,token = ancestor.choose(policy,select,memory,r,band)
+        hist[1] = hist[0]
     recs = []
     seen = []
     samples = [[] for _ in AG]
@@ -409,6 +415,12 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory, *, scoped=Fal
         )
     pool = flat([g for i in AG for g in second[i]])
     new = [t for t in seen if t["author"] is not None]
+    for group in recs:
+        for t in group["items"]:
+            t["depth"]=group["depth"]
+    if ancestry:
+        ancestor.finish(ancestry,token,recs,samples)
+    ancestor.remember(memory,new,r)
     for t in new:
         ss = t["sig"]
         memory.add(topic, (ss[0], ss[1]), (topic, ss[2]), t["obj"], t["hits"], r)
@@ -433,7 +445,7 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory, *, scoped=Fal
         distinct=len({t["key"] for t in seen}),
         mixed=sum(0 < t["hits"] < 8 for t in seen),
         shapes=len({(t["sig"][0], t["sig"][1]) for t in new}),
-        memory_size=len(memory.data),
+        memory_size=len(memory.data), ancestry=ancestry, archive_size=len(memory.archive),
         mean_p=mean([t["hits"] / 8 for t in seen]),
         future=future,
         roots=[

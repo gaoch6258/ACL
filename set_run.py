@@ -205,6 +205,10 @@ def main():
     if scoped:
         for f in ("omega_coverage.py","scale_proposals.py","field_syntax.py","field_env.py","field_base.py","field_budget.py"):
             meta["sources"][f] = hashlib.sha256(Path(f).read_bytes()).hexdigest()
+    import ancestor
+    assert scoped and bench=="knights" and window and not large
+    meta["ancestor"]=ancestor.variant()
+    meta["sources"]["ancestor.py"]=hashlib.sha256(Path("ancestor.py").read_bytes()).hexdigest()
     parent = set_p0.lineage(meta, bench, scheme)
     offset = meta.get("continuation", {}).get("round", 0)
     warm = meta.get("initialization")

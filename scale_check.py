@@ -13,6 +13,10 @@ def check(d, bench, scheme):
     tag = {"Qwen3-4B-Base":"scale", "Qwen3-8B-Base":"scale8"}[model]
     assert cfg["name"] == f"{tag}-{bench}-{scheme}-trial"
     assert Path(cfg["policy"]["model"]).name == model
+    import ancestor
+    arm=ancestor.variant()
+    assert read("config.json")["ancestor"]==arm
+    assert read("config.json")["sources"]["ancestor.py"]==sha(Path("ancestor.py"))
     ck = d/"ckpt"
     name = latest(ck)
     assert sha(ck/name) == (ck/(name+".sha256")).read_text()
@@ -50,10 +54,16 @@ def check(d, bench, scheme):
                 v = update["roles"].get(role,0)
                 assert math.isfinite(v)
                 pair[j] += v
+    assert n>=7
+    for z in rows:
+        ancestor.validate(z,arm)
+    assert any(z["ancestry"]["delta"] for z in rows[1:])
+    assert set(x["band"] for x in rows)==set(BANDS["knights"])
+    assert rows[-1]["archive_size"]>rows[0]["archive_size"]
     futures = sum(x!=0 for z in rows for x in z["future"])
     qph = rows[-1]["questions"]*3600/seconds
     print("INA_TRIAL",bench,scheme,n,round(qph,2),signal,futures,flush=True)
-    assert min(map(min,signal)) > 0 and futures > 0 and math.isfinite(qph) and qph>0
+    assert min(map(min,signal)) > 0 and futures > 0 and math.isfinite(qph) and qph>=600
 
 
 if __name__=="__main__":
