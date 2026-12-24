@@ -63,9 +63,10 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory, *, scoped=Fal
         band = bands[(r-1) % len(bands)]
         mode = "code_o" if e.name == "crux" else band if e.name == "omega6" else e.name
     import omega_lineage
-    arm = omega_lineage.version()
+    import family
+    arm = family.variant()
     if arm:
-        assert window and scoped and e.name == "omega6"
+        assert window and scoped and e.name in ("erdos","omega6")
     topic = (mode, band) if scoped else mode
     count = plan(window, r) - plan(window, r - 1)
     assert 0 < count <= remaining and comm.world == 1
@@ -83,11 +84,14 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory, *, scoped=Fal
         for t, g, answers in zip(ts, reqs, policy.generate(reqs), strict=True):
             assert len(answers) == 8 and t["author"] in [None, (i - 1) % 3]
 
+            ballot=Counter()
             def grade(s):
                 if e.name == "crux":
                     return int(core.correct(e, t, s, diag))
                 try:
-                    return int(e.grade(t["task"], s).correct)
+                    grade_result=e.grade(t["task"], s)
+                    if grade_result.answer_key is not None:ballot[grade_result.answer_key]+=1
+                    return int(grade_result.correct)
                 except (TypeError, ValueError, OverflowError, RecursionError):
                     return 0
 
@@ -111,6 +115,8 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory, *, scoped=Fal
                     )
                 )
             t.update(
+                consensus=max(ballot.values(),default=0),parse_count=sum(ballot.values()),
+                mode_correct=(int(t["task"].gold) in ballot and ballot[int(t["task"].gold)]==max(ballot.values())),
                 hits=h,
                 q=quality(h),
                 solver=i,
@@ -394,7 +400,7 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory, *, scoped=Fal
                         for k in (
                             "obj",
                             "key",
-                            "hits",
+                            "hits","consensus","parse_count","mode_correct",
                             "q",
                             "solver",
                             "copy",
@@ -425,7 +431,7 @@ def cycle(policy, e, comm, r, select, remaining, frontier, memory, *, scoped=Fal
     fail = sum(reasons.values())
     lineage = None
     if arm:
-        next_roots, lineage = omega_lineage.advance(memory,r,band,frontier,pool,rng,remaining-count)
+        next_roots, lineage = family.advance(memory,r,band,frontier,pool,remaining-count)
     elif window:
         next_roots = [x["obj"] for x in rng.sample(pool, min(2, (remaining-count)//27))]
     else:

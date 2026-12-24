@@ -39,7 +39,7 @@ def make_root(env, band, seed):
               f"Write new input data of type {band} and a different valid pipeline. No code.")
     elif env.name == "erdos":
         kind, low, high = band
-        demo={"n":low,"edges":[[0,1],[0,3],[1,3],[2,3],[3,4],[4,5]]+[[x-1,x] for x in range(6,low)]}
+        demo={"n":max(6,low),"edges":[[0,1],[0,3],[1,3],[2,3],[3,4],[4,5]]+[[x-1,x] for x in range(6,low)]}
         if kind=="triangles":
             demo["node"]=3
         spec = (f'Create a simple undirected graph. Write {{"n":number,"edges":[[u,v],...]'
@@ -52,7 +52,10 @@ def make_root(env, band, seed):
                   linear2=[[[3,5],[2,-1]],[4,-2]],polygon=["count","BR?RRB"])[band]
         spec = next(line for line in env.spec.splitlines() if line.startswith(band+" "))
         spec += " Write only the data array. Omit the family name."
-    if env.name in ("erdos","omega6"):
+    if env.name=="erdos":
+        from family import graph_prompt
+        spec=graph_prompt(kind,low,high)
+    if env.name=="omega6":
         spec+=f"\nFormat example, do not copy: {json.dumps(demo)}. Create new values. Only output compact JSON."
     prompt = ("Create a new problem. Aim for a student who can solve it sometimes with reasoning "
               "but rarely by guessing. Vary structure and values. Return one compact JSON line only. "

@@ -132,9 +132,10 @@ def main():
     assert scheme in ("independent", "window")
     window = scheme == "window"
     import omega_lineage
-    arm = omega_lineage.version()
+    from family import variant
+    arm = variant()
     if arm:
-        assert window and large and bench == "omega6" and __debug__
+        assert window and scoped and bench in ("erdos","omega6") and __debug__
     budget = 29997 if window else 30000
     memory = Memory()
     stale = 0
@@ -150,7 +151,7 @@ def main():
     cfg = load(
         f"configs/mt_o1_{bench}.yaml",
         [
-            ("name=omega-"+arm+"-" if arm else "name=scale8-" if large else "name=scale-" if scoped else "name=set-") + bench + "-" + scheme + "-" + stage,
+            ("name=family-"+arm+"-" if arm else "name=scale8-" if large else "name=scale-" if scoped else "name=set-") + bench + "-" + scheme + "-" + stage,
             "policy.model=" + str(Path(os.environ["INA_MODEL"]).resolve()),
             "solve.probes=[]",
             "policy.updates_per_round=1",
@@ -210,7 +211,8 @@ def main():
         for f in ("omega_coverage.py","scale_proposals.py","field_syntax.py","field_env.py","field_base.py","field_budget.py"):
             meta["sources"][f] = hashlib.sha256(Path(f).read_bytes()).hexdigest()
     if arm:
-        meta["omega_version"] = arm
+        meta["family_arm"] = arm
+        meta["sources"]["family.py"] = hashlib.sha256(Path("family.py").read_bytes()).hexdigest()
         meta["eval_max_seqs"] = 24
         meta["sources"]["omega_lineage.py"] = hashlib.sha256(Path("omega_lineage.py").read_bytes()).hexdigest()
     parent = set_p0.lineage(meta, bench, scheme)
@@ -407,7 +409,10 @@ def main():
             break
         tic = time.monotonic()
         args = (policy, env, comm, r + 1, router.select, budget - q)
+        sched,=policy.backend.llm.llm_engine.scheduler
+        pre=sched.num_cumulative_preemption
         samples, stats = cycle(*args, frontier, memory, scoped=scoped)
+        stats["train_preemptions"]=sched.num_cumulative_preemption-pre
         frontier = stats["next_frontier"]
         n = stats["unique"]
         assert (

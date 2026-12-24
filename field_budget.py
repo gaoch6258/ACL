@@ -3,8 +3,8 @@ import random
 
 SLOTS = dict(knights=12600, erdos=4580, crux=4548, omega6=5872)
 BANDS = dict(knights=tuple(range(3,8)), crux=tuple("LSWD"),
-             erdos=tuple((query,lo,hi) for query in ("diameter","triangles","components")
-                         for lo,hi in ((6,11),(12,17),(18,22))),
+             erdos=tuple((query,lo,hi) for lo,hi in ((4,10),(11,20),(21,36))
+                         for query in ("diameter","triangles","components")),
              omega6=("gcd","factors","det","rank","linear2","polygon"))
 
 

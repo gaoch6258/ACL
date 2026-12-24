@@ -42,6 +42,12 @@ def request(policy, b, root, numeric, n, slot=None):
         prompt = policy.render([dict(role="user", content=msg)]) + prefix
         if len(policy.encode(prompt)) + width <= 4096:
             return Gen(prompt, n, width, choice, 0.8)
+    if root.meta["band"][0] in ("diameter","components","triangles"):
+        # Never refer to an invisible parent. Only parent 0 is retained in a short request.
+        evidence=evidence[:1]
+        msg=GOAL+"\nYour attempts (only parent 0 available): "+json.dumps(evidence,separators=(",",":"))+"\n"+task
+        prompt=policy.render([dict(role="user",content=msg)])+prefix
+        if len(policy.encode(prompt))+width<=4096:return Gen(prompt,n,width,choice,0.8)
     raise RuntimeError("ancestor evidence exceeds context")
 
 
@@ -86,6 +92,10 @@ def fill(policy, e, mode, band, agent, batches, reasons, stats):
                     data = (cov.decode(band,slot,text) if numeric and p0 and slot!="open" else
                             compact(band, text) if numeric else
                             json.loads(root.meta["prefill"] + text.strip()))
+                    if e.name=="erdos":
+                        from family import expand_graph
+                        restrict="only parent 0 available" in g.prompt
+                        data=expand_graph(data,band,b["prior"][:1] if restrict else b["prior"])
                     obj = normalize(band, data)
                     validate(e, root, json.dumps(obj))
                     if e.name == "omega6":
@@ -122,5 +132,11 @@ def fill(policy, e, mode, band, agent, batches, reasons, stats):
                 t.update(author=agent, seq=seq, copy=dup or any(z[2] for z in sim),
                          valid=True, reference_similarity=max((z[1] for z in sim),default=0.0),
                          attempt=attempt, neighbors=[], dup=dup)
+                if e.name=="erdos":
+                    edit="parent" in (json.loads(root.meta["prefill"]+text.strip()) if not numeric else {})
+                    stats["edited" if edit else "fresh"]+=1
+                    if edit:
+                        ref=b["prior"][json.loads(root.meta["prefill"]+text.strip())["parent"]]
+                        stats["answer_changed" if ref["task"].gold!=t["task"].gold else "answer_preserved"]+=1
                 b["items"].append(t)
                 stats[channel+"_accepted"] += 1

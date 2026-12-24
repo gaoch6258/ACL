@@ -12,12 +12,13 @@ def check(d, bench, scheme):
     model = (d.parents[3]/"model").resolve(strict=True).name
     tag = {"Qwen3-4B-Base":"scale", "Qwen3-8B-Base":"scale8"}[model]
     import omega_lineage
-    arm = omega_lineage.version()
+    import family
+    arm = family.variant()
     if arm:
-        assert (model, bench, scheme) == ("Qwen3-8B-Base","omega6","window")
-        tag = "omega-"+arm
+        assert bench in ("erdos","omega6") and scheme=="window"
+        tag = "family-"+arm
         meta = read("config.json")
-        assert meta["omega_version"] == arm and meta["eval_max_seqs"] == 24
+        assert meta["family_arm"] == arm and meta["eval_max_seqs"] == 24
         assert all(sha(Path(f)) == digest for f,digest in meta["sources"].items())
     assert cfg["name"] == f"{tag}-{bench}-{scheme}-trial"
     assert Path(cfg["policy"]["model"]).name == model
@@ -62,13 +63,18 @@ def check(d, bench, scheme):
     qph = rows[-1]["questions"]*3600/seconds
     print("INA_TRIAL",bench,scheme,n,round(qph,2),signal,futures,flush=True)
     if arm:
-        assert n>=7 and resume["round"]>=1
+        period=len(BANDS[bench])
+        assert n==period+1 and resume["round"]==period and all(z["train_preemptions"]==0 for z in rows)
         assert all(z["eval_max_seqs"]==24 and z["eval_preemptions"]==0 for z in evals)
         assert all(z["ranks"][0]["sec"] > 0 and z["mixed"]>0 for z in rows)
         assert all(v["norm"]>0 and set(v["roles"])=={"problem","answer"}
                    for z in rows for v in z["ranks"][0]["updates"])
-        omega_lineage.validate(rows, arm)
-        assert qph>=320, ("throughput below 320", qph)
+        family.validate(rows,arm)
+        import os
+        ref=float(os.environ["INA_REFERENCE_QPH"])
+        assert math.isfinite(ref) and ref>0 and qph>=0.8*ref,("below 80% of reference",qph,ref)
+        assert all(len(z["ranks"][0]["updates"])==3 for z in rows)
+        assert all(z["train_max_seqs"]>=24 for z in evals)
     assert min(map(min,signal)) > 0 and futures > 0 and math.isfinite(qph) and qph>0
 
 

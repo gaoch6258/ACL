@@ -8,14 +8,14 @@ from rsi.core.types import Task
 
 class FreeGraph(Open, Erdos):
     spec = """Create a whole simple undirected graph. Output {"n":number,"edges":[[u,v],...],"query":"diameter"}.
-Choose n=6..22, vertices numbered 0 to n-1. No duplicate edges or self loops. You choose ALL edges.
+Choose n=4..36, vertices numbered 0 to n-1. No duplicate edges or self loops. You choose ALL edges.
 Choose query "diameter" (connected only), "components" or "triangles" (also include "node":vertex).
 Vary graph topology and query. Use concise JSON."""
 
     def build(self, root, obj):
         import networkx as nx
 
-        n = integer(obj["n"], 6, 22)
+        n = integer(obj["n"], 4, 36)
         edges = obj["edges"]
         check(type(edges) is list and len(edges) <= n * (n - 1) // 2, "edges")
         g = nx.Graph()
