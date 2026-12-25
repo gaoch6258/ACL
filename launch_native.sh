@@ -2,7 +2,7 @@
 # GPU (nvidia-smi index) BENCH RUN_ROOT ARM. For noncontiguous CUDA ordinals set INA_DEVICE.
 set -euo pipefail
 umask 077
-[[ $# == 4 && $1 =~ ^[0-9]+$ && $3 == /* && $4 =~ ^V[1-7]$ ]]
+[[ $# == 4 && $1 =~ ^[0-9]+$ && $3 == /* && $4 =~ ^(V[1-7]|E[1-6])$ ]]
 gpu=$1 bench=$2 arm=$4
 case "$bench" in crux|omega6) ;; knights|erdos) [[ $arm != V7 ]];; *) exit 2;; esac
 cd "$(dirname "$0")"

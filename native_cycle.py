@@ -13,8 +13,9 @@ from set_env import signature, sims
 from set_prompts import GOAL
 
 # cross, reasoning gap, dedicated adapters
-import seven
+import seven, explore
 ARMS = {f"V{i}":(True,i==4,i in (6,7)) for i in range(1,8)}
+ARMS.update(explore.ARMS)
 ROLES = ("inspire","problem","answer")
 GAP_GOAL = ("Design varied exercises with partial success among eight attempts. "
             "For these exercises quality is accuracy with normal solving minus accuracy "
@@ -46,7 +47,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
         refs = hist[slot]
         anchors = [dict(obj=x["obj"],sig=signature(e.name,x["obj"])) for x in refs] + list(prior)
         b = dict(i=i,prior=list(prior),refs=refs,anchors=anchors,items=[],errors=[],
-                 goal=GAP_GOAL if gap else GOAL)
+                 goal=GAP_GOAL if gap and (not special or i==1) else GOAL)
         if draft is not None:
             b.update(width=1,draft=draft["obj"])
             anchors.append(draft)
@@ -54,9 +55,15 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
                 b["target"]=draft["target"]
         return b
 
+    b_call=0
     def propose(i,bs):
+        nonlocal b_call
         select(i)
-        fill(policy,e,mode,band,i,bs,reasons,channels)
+        sampler='standard'
+        if special and i==1:
+            sampler=explore.sampling(arm)
+            b_call+=1
+        fill(policy,e,mode,band,i,bs,reasons,channels,sampler,1700000+10*r+b_call)
         assert all(len(b["items"])==b.get("width",4) for b in bs)
 
     def solve(i,ts,learn=True):
@@ -95,12 +102,14 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
                         samples[i].append(row)
             if probe_rows:
                 held.append((t,probe_rows))
-            t.update(hits=h,solver=i,raw_q=quality(h),utility=0. if gap else quality(h),
+            complete=[v for v,a in zip(vs,ans) if not a[2]]
+            t.update(complete_hits=sum(complete),complete_mixed=0<sum(complete)<len(complete))
+            t.update(hits=h,solver=i,raw_q=quality(h),utility=0. if gap and learn else quality(h),
                      direct_hits=None,truncated=sum(a[2] for a in ans),
                      experience=[[x,bool(v),n] for (x,v),n in exp.most_common()])
             seen.append(t)
         mixed = [t for t in ts if 0<t["hits"]<8]
-        if gap and mixed:
+        if gap and mixed and learn:
             # Probe RNG must not consume the normal rollout stream.
             be=policy.backend
             calls=be.calls
@@ -206,6 +215,9 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             live=max(ds)-min(ds)>1e-9
             adv=[(-0.5 if t["copy"] else (d/scale if live else 0.)) for t,d in zip(items,ds)]
             adv.extend([-1.]*len(errors))
+        elif arm=="E6":
+            adv=explore.valid_adv(items,errors)
+            channels["valid_centered"]+=1
         else:
             rewards=[t["reward"] for t in items]+[-1.]*len(errors)
             mu=mean(rewards)
@@ -218,7 +230,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
                 samples[b["i"]].append(TrainSample(p,ids,z,1/len(adv),allowed,role))
         for (p,ids,allowed),z in zip([t["seq"] for t in items]+errors,adv,strict=True):
             samples[b["i"]].append(TrainSample(p,ids,z,1/len(adv),allowed,role))
-        fields="obj key hits raw_q utility direct_hits solver truncated copy dup reference_similarity adv future control treated col self_edit draft_key target line parent depth mask mask_result weights held gain before after paired q_future".split()
+        fields="obj key hits complete_hits complete_mixed raw_q utility direct_hits solver truncated copy dup reference_similarity adv future control treated col self_edit draft_key target line parent depth mask mask_result weights held gain before after paired q_future".split()
         records.append(dict(chain=chain,row=row,role=role,author=b["i"],trained_rejects=len(errors),
                             items=[{k:t[k] for k in fields if k in t} for t in items]))
 

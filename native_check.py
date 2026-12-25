@@ -44,6 +44,25 @@ def check(out,bench,arm):
     assert all(math.isfinite(d) for row in rows for d in row["future"])
     assert all(len(row["ranks"][0]["updates"])==3 for row in rows)
     assert all(any(row["ranks"][0]["updates"][i]["norm"]>0 for row in rows) for i in range(3))
+    if arm.startswith('E'):
+        from explore import sampling
+        mode=sampling(arm)
+        assert mode==meta['sampling']
+        for row,channels in zip(rows,c):
+            edits=[t for batch in row['sets'] if batch['role']=='problem' for t in batch['items']]
+            assert len(edits)==48
+            if mode=='E3':
+                assert channels['vd_samples']>0 and channels['vd_calls']>0
+                assert len({v for k,v in channels.items() if k.startswith('vd_mask_')})==4
+            if mode=='E2': assert channels['hot_samples']>0
+            if arm in ('E4','E5'):
+                assert channels.get('probe_samples',0)==4*sum(0<t['hits']<8 for t in edits)
+                for t in edits:
+                    assert t['utility']==(t['hits']/8-t['direct_hits']/4 if 0<t['hits']<8 else 0.)
+            if arm=='E6':
+                assert channels['valid_centered']==12
+                assert all(abs(sum(t['adv'] for t in batch['items']))<1e-7 for batch in row['sets'] if batch['role']=='problem')
+        if arm in ('E4','E5'): assert sum(x.get('probe_samples',0) for x in c)>0
     if arm=="V1":assert c[2]["decisions"]==12
     if arm in ("V3","V5"):
         assert all(sum(v for k,v in a.items() if k.startswith("mask_"))==48 for a in c)

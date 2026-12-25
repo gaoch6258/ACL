@@ -64,7 +64,7 @@ def request(policy, b, root, numeric, n, slot=None):
     raise RuntimeError("ancestor evidence exceeds context")
 
 
-def fill(policy, e, mode, band, agent, batches, reasons, stats):
+def fill(policy, e, mode, band, agent, batches, reasons, stats, sampler="standard", mask_seed=0):
     root = make_root(e, band, 17)
     demo = root.meta["demo"]
     if e.name == "omega6":
@@ -92,7 +92,9 @@ def fill(policy, e, mode, band, agent, batches, reasons, stats):
         if jobs[0][0].get("width") == 1:
             n = 2 if not numeric else 4 if attempt == 2 else 8
         gens = [request(policy, b, root, numeric, n, slot) for b, slot in jobs]
-        for (b, slot), g, draws in zip(jobs, gens, policy.generate(gens), strict=True):
+        import explore
+        answers=explore.draws(policy,gens,sampler,mask_seed,numeric,stats)
+        for (b, slot), g, draws in zip(jobs, gens, answers, strict=True):
             pid = policy.encode(g.prompt)
             allowed = policy.allowed(g.choice) if numeric else None
             b["attempt"]=attempt

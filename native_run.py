@@ -184,6 +184,11 @@ def main():
     meta=dict(arm=arm,special=special,versions=versions,config=cfg.to_dict(),seeds=[17,18,19],
               world=1,eval_max_seqs=24,train_max_seqs=24,
               sources={str(f):hashlib.sha256(f.read_bytes()).hexdigest() for f in sources})
+    from fork_v6 import fork_digest, fork_state
+    import explore
+    if arm.startswith("E"):
+        assert bench==("knights" if arm=="E6" else "crux")
+        meta.update(sampling=explore.sampling(arm),fork=fork_digest(arm) if formal else None)
     if comm.is_main:
         if (out / "config.json").exists():
             assert json.loads((out / "config.json").read_text()) == meta
@@ -201,9 +206,11 @@ def main():
     history = []
     pending = True
     resume=mirror.resume_path()
-    if resume:
-        state=torch.load(resume,map_location="cpu",weights_only=False)
-        assert state["meta"]==meta
+    importing=bool(not resume and meta.get('fork'))
+    if importing or resume:
+        state=fork_state(meta) if importing else torch.load(resume,map_location="cpu",weights_only=False)
+        if not importing:
+            assert state["meta"]==meta
         assert len(state["actors"]) == 3
         r, q, history, pending = map(
             state.get, ["round", "questions", "evals", "pending"]
@@ -246,6 +253,11 @@ def main():
         return dig
 
     initial = check()
+    if importing:
+        assert initial==saved_digests
+        atomic(out/"fork.json",dict(round=r,questions=q,digests=initial,sha256=meta['fork'],source="V6"))
+        atomic(out/"evals.jsonl","".join(json.dumps(x)+"\n" for x in history))
+        print("INA_FORK",r,q,meta["fork"],flush=True)
     if resume:
         assert initial == saved_digests
         atomic(out/"resume.json",dict(round=r,questions=q,digests=initial))
@@ -351,6 +363,9 @@ def main():
         pending = False
         save()
 
+    if importing:
+        save()
+        mirror.flush()
     if pending:
         assess()
     while q < budget and (not limit or r < limit):
