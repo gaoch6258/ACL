@@ -139,6 +139,10 @@ def main():
     bench = os.getenv("INA_BENCH", "crux")
     assert bench in tasks.SIZES
     arm=os.environ["INA_ARM"]
+    import omega_edits as oe
+    large=arm in oe.LARGE
+    if arm in oe.ARMS:
+        assert bench=="omega6" and stage=="formal"
     special=ARMS[arm][2]
     assert arm!="V7" or bench in ("crux","omega6")
     budget=30000
@@ -159,12 +163,12 @@ def main():
             "policy.model=" + str(Path(os.environ["INA_MODEL"]).resolve()),
             "solve.probes=[]",
             "policy.updates_per_round=1",
-            "policy.train_token_budget=4096",
+            "policy.train_token_budget=3072" if large else "policy.train_token_budget=4096",
             "policy.dtype=bf16",
             "policy.sleep_between_phases=false",
-            "policy.gpu_memory_utilization=0.44",
+            "policy.gpu_memory_utilization=0.50" if large else "policy.gpu_memory_utilization=0.44",
             "policy.prefix_caching=false",
-            "policy.gradient_checkpointing=false",
+            "policy.gradient_checkpointing=true" if large else "policy.gradient_checkpointing=false",
             "policy.lr=0.00001",
             f"run.question_budget={budget}",
             "run.seed=17",
@@ -177,7 +181,7 @@ def main():
     assert pc.role_balance and (pc.lora_rank,pc.lora_alpha)==(16,32)
     data=str(cache/cfg.env.data_dir)
     env=BaseKnights(data_dir=data) if bench=="knights" else tasks.create(bench,data)
-    assert pc.model==str(cache/"models"/"Qwen3-4B-Base")
+    assert pc.model==str((cache/"models"/("Qwen3-8B-Base" if large else "Qwen3-4B-Base")).resolve())
     sizes = tasks.SIZES[bench]
     assert all(len(env.holdout(k)) == n for k, n in sizes.items())
     sources = list(Path("rsi").rglob("*.py")) + list(Path(".").glob("*.py"))
@@ -186,6 +190,9 @@ def main():
               sources={str(f):hashlib.sha256(f.read_bytes()).hexdigest() for f in sources})
     from fork_v6 import fork_digest, fork_state
     import explore
+    if arm in oe.ARMS:
+        meta.update(structural=arm in oe.EDIT,feedback=arm in oe.FEEDBACK,
+                    valid_only=arm=="O6",concise=arm=="O7",trial_required=False)
     if arm.startswith("E"):
         assert bench==("knights" if arm=="E6" else "crux")
         meta.update(sampling=explore.sampling(arm),fork=fork_digest(arm) if formal else None)

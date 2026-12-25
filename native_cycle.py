@@ -16,6 +16,8 @@ from set_prompts import GOAL
 import seven, explore
 ARMS = {f"V{i}":(True,i==4,i in (6,7)) for i in range(1,8)}
 ARMS.update(explore.ARMS)
+import omega_edits as oe
+ARMS.update(oe.ARMS)
 ROLES = ("inspire","problem","answer")
 GAP_GOAL = ("Design varied exercises with partial success among eight attempts. "
             "For these exercises quality is accuracy with normal solving minus accuracy "
@@ -53,6 +55,15 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             anchors.append(draft)
             if e.name=="omega6":
                 b["target"]=draft["target"]
+                if arm in oe.EDIT:
+                    b["structural"]=True
+                if arm in oe.FEEDBACK:
+                    fb=getattr(memory,"omega_feedback",{}).get(band)
+                    if fb:
+                        assert fb["round"] < r
+                        b["feedback"]=oe.advice(fb)
+                        channels["feedback_source_round"]=fb["round"]
+                        channels["feedback_cells"]+=1
         return b
 
     b_call=0
@@ -68,7 +79,8 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
 
     def solve(i,ts,learn=True):
         select(i)
-        requests = [Gen(policy.render(t["prompt"]),8,e.solver_max_tokens) for t in ts]
+        prompts=[oe.concise(t["prompt"]) if arm=="O7" and i==2 else t["prompt"] for t in ts]
+        requests = [Gen(policy.render(p),8,e.solver_max_tokens) for p in prompts]
         def grade(t,s,probe=False):
             try:
                 g=e.grade_probe(t["task"],s,"direct") if probe else e.grade(t["task"],s)
@@ -107,6 +119,8 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             t.update(hits=h,solver=i,raw_q=quality(h),utility=0. if gap and learn else quality(h),
                      direct_hits=None,truncated=sum(a[2] for a in ans),
                      experience=[[x,bool(v),n] for (x,v),n in exp.most_common()])
+            if arm in oe.FEEDBACK and i==2:
+                t["wrong"]=Counter(k for k,v in zip(keys,vs) if type(k) is int and not v and abs(k)<10**16).most_common(3)
             seen.append(t)
         mixed = [t for t in ts if 0<t["hits"]<8]
         if gap and mixed and learn:
@@ -215,7 +229,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             live=max(ds)-min(ds)>1e-9
             adv=[(-0.5 if t["copy"] else (d/scale if live else 0.)) for t,d in zip(items,ds)]
             adv.extend([-1.]*len(errors))
-        elif arm=="E6":
+        elif arm in ("E6","O6"):
             adv=explore.valid_adv(items,errors)
             channels["valid_centered"]+=1
         else:
@@ -230,7 +244,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
                 samples[b["i"]].append(TrainSample(p,ids,z,1/len(adv),allowed,role))
         for (p,ids,allowed),z in zip([t["seq"] for t in items]+errors,adv,strict=True):
             samples[b["i"]].append(TrainSample(p,ids,z,1/len(adv),allowed,role))
-        fields="obj key hits complete_hits complete_mixed raw_q utility direct_hits solver truncated copy dup reference_similarity adv future control treated col self_edit draft_key target line parent depth mask mask_result weights held gain before after paired q_future".split()
+        fields="obj key hits complete_hits complete_mixed raw_q utility direct_hits solver truncated edit_code prelude_depth wrong copy dup reference_similarity adv future control treated col self_edit draft_key target line parent depth mask mask_result weights held gain before after paired q_future".split()
         records.append(dict(chain=chain,row=row,role=role,author=b["i"],trained_rejects=len(errors),
                             items=[{k:t[k] for k in fields if k in t} for t in items]))
 
@@ -263,13 +277,15 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
         memory.add(topic,(s[0],s[1]),(topic,s[2]),t["obj"],t["hits"],r)
         if arm=="V1":
             memory.data[topic,s[2]].update(line=t["line"],depth=t["depth"])
+    if arm in oe.FEEDBACK:
+        oe.remember(memory,band,seen,r)
     coverage={}
     if e.name=="omega6":
         import omega_coverage as cov
         coverage=cov.summarize(band,seen)
         assert all(coverage.get(k,0)>=15 for k in cov.SLOTS[band])
     return samples,dict(arm=arm,unique=60,solver_samples=480,mode=mode,band=band,
-        coverage=coverage,channels=dict(channels),proposals=channels["json_draws"]+channels["digits_draws"],
+        coverage=coverage,channels=dict(channels),proposals=channels["json_draws"]+channels["digits_draws"]+channels["edits_draws"],
         invalid=sum(reasons.values()),reasons=dict(reasons),copies=sum(t["copy"] for t in seen),
         distinct=len({t["key"] for t in seen}),mixed=sum(0<t["hits"]<8 for t in seen),
         mean_p=mean([t["hits"]/8 for t in seen]),future=future,sets=records,

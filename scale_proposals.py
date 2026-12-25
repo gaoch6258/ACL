@@ -2,6 +2,7 @@
 from collections import Counter
 import json
 import omega_coverage as cov
+import omega_edits as oe
 
 from field_env import make_root, build as validate
 from field_syntax import compact, normalize, language
@@ -11,9 +12,12 @@ from rsi.policy.policy import Gen
 from rsi.core.types import Choice
 
 
-def request(policy, b, root, numeric, n, slot=None):
+def request(policy, b, root, numeric, n, slot=None, edit=False):
     prefix = ""
-    if numeric:
+    if edit:
+        width,choice=8,Choice(tuple("0123456789"),8)
+        task=oe.instruction(root.meta["band"],b["target"])
+    elif numeric:
         width, spec = (cov.language(root.meta["band"], slot) if slot and slot != "open" else language(root.meta["band"]))
         task = f"{spec} Create a fresh exercise. Output exactly {width} digits."
         choice = Choice(tuple("0123456789"), width)
@@ -51,7 +55,7 @@ def request(policy, b, root, numeric, n, slot=None):
             msg += ("Improve on what you just tried. Use your mistakes or successes to design a new "
                     "problem meeting the requested constraints. Your attempts: "
                     + json.dumps(evidence, separators=(",", ":")) + "\n")
-        msg += task
+        msg += b.get("feedback","") + task
         prompt = policy.render([dict(role="user", content=msg)]) + prefix
         if len(policy.encode(prompt)) + width <= 4096:
             return Gen(prompt, n, width, choice, 0.8)
@@ -81,8 +85,10 @@ def fill(policy, e, mode, band, agent, batches, reasons, stats, sampler="standar
         jobs = [b for b in batches if len(b["items"]) < b.get("width",4)]
         if not jobs:
             return
+        edit = attempt==0 and jobs[0].get("structural",False)
+        assert all(bool(b.get("structural"))==bool(jobs[0].get("structural")) for b in jobs)
         numeric = attempt >= 2
-        channel = "digits" if numeric else "json"
+        channel = "edits" if edit else "digits" if numeric else "json"
         n = 8 if not numeric else 16 if attempt == 2 else 16
         if numeric and p0:
             jobs = [(b, key) for b in jobs for key in b["needs"]]
@@ -91,7 +97,7 @@ def fill(policy, e, mode, band, agent, batches, reasons, stats, sampler="standar
             jobs = [(b, "open" if p0 else None) for b in jobs]
         if jobs[0][0].get("width") == 1:
             n = 2 if not numeric else 4 if attempt == 2 else 8
-        gens = [request(policy, b, root, numeric, n, slot) for b, slot in jobs]
+        gens = [request(policy, b, root, numeric, n, slot, edit) for b, slot in jobs]
         import explore
         answers=explore.draws(policy,gens,sampler,mask_seed,numeric,stats)
         for (b, slot), g, draws in zip(jobs, gens, answers, strict=True):
@@ -108,9 +114,13 @@ def fill(policy, e, mode, band, agent, batches, reasons, stats, sampler="standar
                     stats["digits_surplus"] += 1
                     continue
                 try:
-                    data = (cov.decode(band,slot,text) if numeric and p0 and slot!="open" else
-                            compact(band, text) if numeric else
-                            json.loads(root.meta["prefill"] + text.strip()))
+                    prelude=None
+                    if edit:
+                        data,prelude=oe.compile_edit(b["draft"],text)
+                    else:
+                        data = (cov.decode(band,slot,text) if numeric and p0 and slot!="open" else
+                                compact(band, text) if numeric else
+                                json.loads(root.meta["prefill"] + text.strip()))
                     if e.name=="erdos":
                         from family import expand_graph
                         restrict="only parent 0 available" in g.prompt
@@ -125,6 +135,10 @@ def fill(policy, e, mode, band, agent, batches, reasons, stats, sampler="standar
                     if e.name == "erdos":
                         obj["query"] = band[0]
                     t = build(e, obj, mode, seed=17)
+                    if edit:
+                        t["edit_code"]=text
+                    if prelude is not None:
+                        oe.apply_prelude(e,t,prelude)
                     if len(policy.encode(policy.render(t["prompt"]))) + e.solver_max_tokens > 4096:
                         raise ValueError("solver context")
                 except (ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError,
@@ -142,7 +156,7 @@ def fill(policy, e, mode, band, agent, batches, reasons, stats, sampler="standar
                     continue
                 if p0:
                     label = cov.matches(band, t["obj"][1], t["task"])
-                    target = slot if numeric else label if label in b["needs"] else "open"
+                    target = b["target"] if edit else slot if numeric else label if label in b["needs"] else "open"
                     if target not in b["needs"] or (target != "open" and label != target):
                         # Well-formed but out of quota: never assign an invalidity penalty.
                         stats[channel+"_offslot"] += 1

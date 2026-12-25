@@ -2,14 +2,19 @@
 # GPU (nvidia-smi index) BENCH RUN_ROOT ARM. For noncontiguous CUDA ordinals set INA_DEVICE.
 set -euo pipefail
 umask 077
-[[ $# == 4 && $1 =~ ^[0-9]+$ && $3 == /* && $4 =~ ^(V[1-7]|E[1-6])$ ]]
+[[ $# == 4 && $1 =~ ^[0-9]+$ && $3 == /* && $4 =~ ^(V[1-7]|E[1-6]|O[1-7])$ ]]
 gpu=$1 bench=$2 arm=$4
 case "$bench" in crux|omega6) ;; knights|erdos) [[ $arm != V7 ]];; *) exit 2;; esac
 cd "$(dirname "$0")"
 mkdir -p "$3/logs"
 home=$(realpath "$3")
 export RSI_NODE_CACHE="${RSI_NODE_CACHE:-/tmp/gch-rsi-cache-$UID}"
-export INA_MODEL="$RSI_NODE_CACHE/models/Qwen3-4B-Base"
+size=4
+if [[ $arm == O* ]]; then
+    [[ $bench == omega6 ]]
+    case "$arm" in O1|O2|O5) size=8;; esac
+fi
+export INA_MODEL="$RSI_NODE_CACHE/models/Qwen3-${size}B-Base"
 [[ -s "$INA_MODEL/model.safetensors.index.json" && -x "$NATIVE_ENV/bin/python" ]]
 [[ $(realpath "$NATIVE_ENV") == "$RSI_NODE_CACHE/"* ]]
 exec 9>"$home/active.lock"
@@ -41,18 +46,23 @@ run(){
     echo "$pid" >"$home/train.pid"
     wait "$pid"
 }
-if [[ ! -f "$home/trial/PASS.json" ]]; then
-    test ! -e "$home/formal/config.json"
-    if [[ ! -e "$home/trial/ckpt/LATEST" ]] || grep -qx round-000000.pt "$home/trial/ckpt/LATEST"; then
-        run trial 1
-        grep -qx round-000001.pt "$home/trial/ckpt/LATEST"
+if [[ $arm == O* ]]; then
+    [[ ${INA_TRIAL_ONLY:-0} == 0 ]]
+    printf '%s\n' 'formal only, no trial' >"$home/run_mode"
+else
+    if [[ ! -f "$home/trial/PASS.json" ]]; then
+        test ! -e "$home/formal/config.json"
+        if [[ ! -e "$home/trial/ckpt/LATEST" ]] || grep -qx round-000000.pt "$home/trial/ckpt/LATEST"; then
+            run trial 1
+            grep -qx round-000001.pt "$home/trial/ckpt/LATEST"
+        fi
+        run trial 3
     fi
-    run trial 3
+    stage=validation
+    phase "$stage"
+    python native_check.py "$home/trial" "$bench" "$arm" 2>&1 | tee -a "$home/logs/check.log"
+    if [[ $(printenv INA_TRIAL_ONLY || true) == 1 ]]; then phase passed; exit 0; fi
 fi
-stage=validation
-phase "$stage"
-python native_check.py "$home/trial" "$bench" "$arm" 2>&1 | tee -a "$home/logs/check.log"
-if [[ $(printenv INA_TRIAL_ONLY || true) == 1 ]]; then phase passed; exit 0; fi
 run formal 0
 if [[ ! -e "$home/formal/DONE" ]]; then phase paused; exit 0; fi
 python native_check.py "$home/formal" "$bench" "$arm"
