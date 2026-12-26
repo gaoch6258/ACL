@@ -152,7 +152,12 @@ def load_pin(directory):
     assert meta['arm']==p['arm'] and p['mode']==meta['sampling'] and p['bench']==meta['config']['env']['name']
     for k,v in meta['versions'].items():
         assert version(k)==v
-    assert all(sha(Path(path))==h for path,h in meta['sources'].items())
+    from higher import check_sources
+    current={path:sha(Path(path)) for path in meta['sources']}
+    if meta['arm']=='H0':
+        check_sources(meta['sources'],current)
+    else:
+        assert meta['sources']==current
     return state,p
 
 
@@ -163,7 +168,7 @@ def main(prefix,candidate,output):
     assert __debug__ and os.environ['INA_NATIVE']=='1' and os.environ['VLLM_USE_V1']=='0'
     assert torch.cuda.device_count()==1 and os.environ['INA_EXPECTED_UUID'].lower().removeprefix('gpu-')==str(torch.cuda.get_device_properties(0).uuid).lower().removeprefix('gpu-')
     base,p0=load_pin(prefix)
-    assert p0['arm']=='H0' and p0['round']==100
+    assert p0['arm']=='H0' and 20<=p0['round']<=100
     other,p1=(base,p0) if candidate==prefix else load_pin(candidate)
     assert all(p1[k]==p0[k] for k in ['bench','mode','zero'])
     if other is not base:
@@ -188,13 +193,13 @@ def main(prefix,candidate,output):
     pol=nr.BasePolicy(cfg.policy,seed=17,learner=group[0])
     pol.backend.eos_ids=[151645,151643]
     router=nr.Router(group,pol,comm)
-    router.publish(100)
+    router.publish(p0['round'])
     panel={r:block(pol,e,comm,router.select,base['memory'],r,capture=True) for r in range(100001,100017)}
     pol.backend.check_preemption()
     new_a=other['actors'][0]['adapter']
     assert new_a.keys()==group[0].params.keys()
     group[0].load_state(new_a,None)
-    router.publish(101)
+    router.publish(p0['round']+1)
     output.mkdir(parents=True,exist_ok=True)
     meta=dict(prefix=p0['sha256'],arm=p1['arm'],stage=p1['round'],candidate=p1['sha256'],
               bench=name,mode=p0['mode'],script=sha(Path(__file__)),device=torch.cuda.get_device_name(0))

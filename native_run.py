@@ -263,7 +263,7 @@ def main():
         saved_digests = state["digests"]
         if arm=="H4" and resume:
             stage_ref=state.get("stage_ref")
-            assert not r%20 or stage_ref is not None
+            assert higher.boundary(r,formal) or stage_ref is not None
         del state
     else:
         random.seed(17 + comm.rank)
@@ -409,7 +409,7 @@ def main():
     if pending:
         assess()
     def pin_if_due():
-        if is_h and formal and not pending and (r in (300,500) or (r==100 and arm=="H0")):
+        if is_h and formal and not pending and (r in (300,500) or (r==higher.WARM and arm=="H0")):
             mirror.flush()
             higher.pin(out,r,meta)
     pin_if_due()
@@ -422,9 +422,9 @@ def main():
         updates=[None]*3
         active=higher.active(arm,r+1,not formal) if is_h else (True,True,True)
         if arm=="H4":
-            if r%20==0: stage_ref=group[1].adapter_state()
+            if higher.boundary(r,formal): stage_ref=group[1].adapter_state()
             assert stage_ref is not None
-            if r%20==0 or not hasattr(group[1],"stage_anchor"):
+            if higher.boundary(r,formal) or not hasattr(group[1],"stage_anchor"):
                 group[1].stage_anchor={k:v.to("cuda") for k,v in stage_ref.items()}
             group[1].stage_beta=higher.BETA
         frozen={i:higher.state_digest(b) for i,b in enumerate(group) if not active[i] and not formal}
@@ -468,7 +468,7 @@ def main():
             stats["h_active"]=list(active)
             stats["h_frozen"]=frozen
             stats["h_D"]=sum(stats["future"])/12
-            stats["h_stage"]=((r-100)//20 if formal and r>=100 else -1)
+            stats["h_stage"]=((r-higher.WARM)//20 if formal and r>=higher.WARM else -1)
         stale = (
             stale + 1
             if not any(b["norm"] for b in updates) or not stats["mixed"]

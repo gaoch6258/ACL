@@ -5,7 +5,21 @@ from rsi.train.local_ckpt import atomic, sha
 
 ARMS={f'H{i}':(True,False,True) for i in range(6)}
 BETA=0.02  # pilot value, per generated token, same objective units as the base KL
-WARM=100
+WARM=int(os.environ.get('INA_H_FORK_ROUND','100'))
+assert 20<=WARM<=100
+
+# Exact H0 source manifest entries from 51ee860, before configurable forks.
+PREFIX_SOURCES={
+    'higher.py':'2a70f57d2c705003ebc61c148f7ce552af153d477efcbb803d460580a368dbcc',
+    'native_run.py':'49b00d006e9ce3e6fcb7fc78ddb97f7a74b22264b9cb4f573c02187c621b8675',
+}
+
+def check_sources(old,current):
+    if old!=current:
+        assert old=={**current,**PREFIX_SOURCES}, 'unexpected H0 source changes'
+
+def boundary(r,formal):
+    return (r-(WARM if formal else 0))%20==0
 
 def sampling(bench):
     mode=os.environ.get('INA_H_SAMPLING','E3')
@@ -15,7 +29,7 @@ def sampling(bench):
 def active(arm,r,trial=False):
     if arm=='H2': return (True,False,True)
     if arm=='H3':
-        ac=(r!=2) if trial else ((r-101)//20)%2==0
+        ac=(r!=2) if trial else ((r-WARM-1)//20)%2==0
         return (ac,not ac,True)
     return (True,True,True)
 
@@ -36,7 +50,7 @@ def read(path):
     return json.loads(path.read_text())
 
 def warm():
-    return Path(os.environ['INA_H_WARM']).resolve()/'formal'/'pins'/'r100'
+    return Path(os.environ['INA_H_WARM']).resolve()/'formal'/'pins'/f'r{WARM}'
 
 def meta_update(meta,formal,out):
     arm=meta['arm']
@@ -49,9 +63,10 @@ def meta_update(meta,formal,out):
     assert gate['mode']==meta['sampling'] and gate['trial_qph']>=gate['min_qph']
     if arm!='H0':
         pin=read(warm()/'READY.json')
-        assert pin['bench']==bench and pin['round']==100 and pin['zero']==read(out.parent/'trial'/'zero.json')
+        assert pin['arm']=='H0' and pin['bench']==bench and pin['round']==WARM and pin['questions']==60*WARM and pin['zero']==read(out.parent/'trial'/'zero.json')
         assert pin['mode']==meta['sampling']
         meta['fork']=pin['sha256']
+        meta['fork_round']=WARM
 
 def fork(meta):
     import torch
@@ -60,19 +75,24 @@ def fork(meta):
     state=torch.load(src,map_location='cpu',weights_only=False)
     old=state['meta']
     assert old['arm']=='H0' and old['special'] and old['world']==1
-    for k in ('versions','seeds','sampling','sources','h_protocol','train_max_seqs','eval_max_seqs'):
+    check_sources(old['sources'],meta['sources'])
+    for k in ('versions','seeds','sampling','h_protocol','train_max_seqs','eval_max_seqs'):
         assert old[k]==meta[k],k
     a,b=old['config'],meta['config']
     assert {**a,'name':b['name'],'policy':{**a['policy'],'model':b['policy']['model']}}==b
-    assert state['round']==100 and state['questions']==6000 and not state['pending']
+    assert state['round']==meta['fork_round']==WARM and state['questions']==60*WARM and not state['pending']
     assert state['evals'][0]['questions']==0 and all(not v['eval_preemptions'] for v in state['evals'])
     return state
 
-def pin(out,r,meta):
+def pin(out,r,meta,*,snapshot=None):
     src=out/'ckpt'/f'round-{r:06d}.pt'
     dest=out/'pins'/f'r{r}'
     dest.mkdir(parents=True,exist_ok=True)
-    digest=(src.parent/(src.name+'.sha256')).read_text()
+    if snapshot is not None:
+        assert r==WARM and meta['arm']=='H0'
+        src,digest=snapshot
+    else:
+        digest=(src.parent/(src.name+'.sha256')).read_text().strip()
     assert sha(src)==digest
     p=dest/'state.pt'
     def write(f):
@@ -81,12 +101,12 @@ def pin(out,r,meta):
     assert sha(p)==digest
     report=dict(round=r,questions=r*60,sha256=digest,bench=meta['config']['env']['name'],
                 arm=meta['arm'],mode=meta['sampling'],zero=read(out.parent/'trial'/'zero.json'))
-    if r==100:
+    if r==WARM:
         assert meta['arm']=='H0'
         bands={}
-        for i in range(81,101):
+        for i in range(r-19,r+1):
             row=read(out/'rounds'/f'round-{i:06d}.json')
-            assert not row['train_preemptions']
+            assert row['round']==i and row['questions']==60*i and not row['train_preemptions']
             b=bands.setdefault(str(row['band']),[0,0,0])
             items=[t for z in row['sets'] if z['role']=='problem' for t in z['items']]
             b[0]+=len(items)
