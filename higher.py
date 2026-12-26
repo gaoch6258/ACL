@@ -6,8 +6,8 @@ from rsi.train.local_ckpt import atomic, sha
 ARMS={f'H{i}':(True,False,True) for i in range(6)}
 ARMS['H0F']=ARMS['H0']
 ERDOS=('H0','H1','H5','H0F')
-NO_DELAY=('H0','H0F')
-FEEDBACK=('H5','H0F')
+NO_DELAY=('H0','H0F','F2ND')
+FEEDBACK=('H5','H0F','F2','F2ND')
 BETA=0.02  # pilot value, per generated token, same objective units as the base KL
 WARM=int(os.environ.get('INA_H_FORK_ROUND','100'))
 assert 20<=WARM<=100
@@ -120,7 +120,7 @@ def pin(out,r,meta,*,snapshot=None):
     assert sha(p)==digest
     report=dict(round=r,questions=r*60,sha256=digest,bench=meta['config']['env']['name'],
                 arm=meta['arm'],mode=meta['sampling'],zero=read((out if meta.get('acceptance_rounds') else out.parent/'trial')/'zero.json'))
-    if r==WARM and report['bench']!='erdos':
+    if r==WARM and report['bench']!='erdos' and meta['arm'] not in ('F2','F2ND'):
         assert meta['arm']=='H0'
         bands={}
         for i in range(r-19,r+1):

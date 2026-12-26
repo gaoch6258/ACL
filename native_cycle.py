@@ -13,10 +13,11 @@ from set_env import signature, sims
 from set_prompts import GOAL
 
 # cross, reasoning gap, dedicated adapters
-import seven, explore, higher
+import seven, explore, higher, final_two
 ARMS = {f"V{i}":(True,i==4,i in (6,7)) for i in range(1,8)}
 ARMS.update(explore.ARMS)
 ARMS.update(higher.ARMS)
+ARMS.update({a:(True,False,True) for a in final_two.ARMS})
 import omega_edits as oe
 ARMS.update(oe.ARMS)
 ROLES = ("inspire","problem","answer")
@@ -29,6 +30,7 @@ AG = range(3)
 
 def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None):
     cross,gap,special = ARMS[arm]
+    final = arm in final_two.ARMS
     assert comm.world == 1 and remaining >= 60
     bands = BANDS[e.name]
     band = bands[(r-1)%len(bands)]
@@ -60,9 +62,13 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
                 b["feedback"]=higher.advice(feedback)
                 channels["feedback_cells"]+=1
                 channels["feedback_source_round"]=feedback["round"]
+                if final and 'measured_at' in draft:
+                    assert draft['measured_at']==feedback['round']
+                    b['feedback']+=final_two.advice(draft)
+                    channels['local_feedback_cells']+=1
             if e.name=="omega6":
                 b["target"]=draft["target"]
-                if arm in oe.EDIT:
+                if arm in oe.EDIT or final:
                     b["structural"]=True
                 if arm in oe.FEEDBACK:
                     fb=getattr(memory,"omega_feedback",{}).get(band)
@@ -80,6 +86,8 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
         sampler='standard'
         if special and i==1:
             sampler=higher.sampling(e.name) if arm in higher.ARMS else explore.sampling(arm)
+            if final:
+                sampler='standard' if e.name=='omega6' else 'E3'
             b_call+=1
         fill(policy,e,mode,band,i,bs,reasons,channels,sampler,1700000+10*r+b_call)
         assert all(len(b["items"])==b.get("width",4) for b in bs)
@@ -147,7 +155,12 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
     if special:
         propose(0,first)
         drafts=[batch(1,j) for j in AG]
+        if final:
+            final_two.seed(memory,topic,drafts,r)
         propose(1,drafts)
+        if final:
+            order=random.Random(f"draft-order-17-{r}")
+            for b in drafts: order.shuffle(b["items"])
         solve(1,[t for b in first for t in b["items"]],False)
     else:
         drafts=first
@@ -203,6 +216,8 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
                 items=[b["items"][0] for b in cells]
                 for col,t in enumerate(items):
                     t.update(col=col,self_edit=col==permutation[row],draft_key=drafts[j]["items"][col]["key"])
+                    if final:
+                        t['draft_source_round']=drafts[j]['items'][col].get('measured_at',0)
                     if probe_round:t["held"]=hold[k]==col
                     if arm=="V1":
                         parent=drafts[j]["items"][col] if t["self_edit"] else source["items"][row]
@@ -214,7 +229,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             rows=[batch(author,j,[x]) for x in source["items"]]
             propose(author,rows)
         matrices.append(rows)
-    if (arm in oe.ARMS or arm in higher.ARMS) and getattr(policy.backend, "omega_stream", False):
+    if (arm in oe.ARMS or arm in higher.ARMS or final) and getattr(policy.backend, "omega_stream", False):
         assert special and len(matrices)==3 and not gap and not probe_round
         solve(2,[t for rows in matrices for b in rows for t in b["items"]])
     else:
@@ -257,7 +272,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
                 samples[b["i"]].append(TrainSample(p,ids,z,1/len(adv),allowed,role))
         for (p,ids,allowed),z in zip([t["seq"] for t in items]+errors,adv,strict=True):
             samples[b["i"]].append(TrainSample(p,ids,z,1/len(adv),allowed,role))
-        fields="obj key hits complete_hits complete_mixed raw_q utility direct_hits solver truncated edit_code prelude_depth wrong copy dup reference_similarity adv future control treated col self_edit draft_key target line parent depth mask mask_result weights held gain before after paired q_future".split()
+        fields="obj key hits complete_hits complete_mixed raw_q utility direct_hits solver truncated edit_code prelude_depth wrong copy dup reference_similarity adv future control treated col self_edit draft_key draft_source_round target line parent depth mask mask_result weights held gain before after paired q_future".split()
         records.append(dict(chain=chain,row=row,role=role,author=b["i"],trained_rejects=len(errors),
                             items=[{k:t[k] for k in fields if k in t} for t in items]))
 
@@ -292,7 +307,9 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             memory.data[topic,s[2]].update(line=t["line"],depth=t["depth"])
     if arm in oe.FEEDBACK:
         oe.remember(memory,band,seen,r)
-    if arm in higher.ARMS:
+    if final:
+        final_two.remember(memory,topic,matrices,r)
+    if arm in higher.ARMS or final:
         if not hasattr(memory,"h_feedback"):memory.h_feedback={}
         edits=[t for t in seen if t["solver"]==2]
         assert len(edits)==48

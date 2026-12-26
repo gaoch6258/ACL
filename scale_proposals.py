@@ -79,6 +79,8 @@ def fill(policy, e, mode, band, agent, batches, reasons, stats, sampler="standar
     for b in batches:
         if p0:
             b["needs"] = [b["target"]] if "target" in b else [*cov.SLOTS[band], "open"]
+            for old in b["items"]:
+                b["needs"].remove(old["target"])
         b["anchors"].append(dict(obj=demo, sig=signature(e.name, demo)))
         b["rejected"] = Counter()
     for attempt in range(12):
