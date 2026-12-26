@@ -23,7 +23,7 @@ def boundary(r,formal):
 
 def sampling(bench):
     mode=os.environ.get('INA_H_SAMPLING','E3')
-    assert mode=='E3' or (mode=='standard' and bench=='knights')
+    assert mode=='E3' or (mode=='standard' and bench in ('knights','omega6'))
     return mode
 
 def active(arm,r,trial=False):
@@ -55,12 +55,19 @@ def warm():
 def meta_update(meta,formal,out):
     arm=meta['arm']
     bench=meta['config']['env']['name']
-    assert bench in ('crux','knights')
+    assert bench in ('crux','knights','omega6')
+    if bench=='omega6':
+        assert arm in ('H0','H1','H5')
+        assert not any(os.environ.get(k) for k in ('INA_H_WARM','INA_H_FORK_ROUND'))
+        meta.update(h_start=0,rollout='bounded-u24',trial_required=True)
     meta.update(h_protocol=1,sampling=sampling(bench),stage_beta=BETA if arm=='H4' else 0.)
     if not formal:return
     gate=read(out.parent/'trial'/'PASS.json')
     assert gate['arm']==arm and gate['bench']==bench and gate['preemptions']==0
     assert gate['mode']==meta['sampling'] and gate['trial_qph']>=gate['min_qph']
+    if bench=='omega6':
+        assert gate['zero']==read(out.parent/'trial'/'zero.json')
+        return
     if arm!='H0':
         pin=read(warm()/'READY.json')
         assert pin['arm']=='H0' and pin['bench']==bench and pin['round']==WARM and pin['questions']==60*WARM and pin['zero']==read(out.parent/'trial'/'zero.json')

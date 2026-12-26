@@ -191,9 +191,10 @@ def main():
     from fork_v6 import fork_digest, fork_state
     import explore, higher
     is_h=arm in higher.ARMS
+    omega_h=is_h and bench=="omega6"
     if is_h:
         higher.meta_update(meta,formal,out)
-        if formal: fork_state=higher.fork
+        if formal and not omega_h: fork_state=higher.fork
     if arm in oe.ARMS:
         meta.update(structural=arm in oe.EDIT,feedback=arm in oe.FEEDBACK,
                     valid_only=arm=="O6",concise=arm=="O7",trial_required=True,
@@ -221,7 +222,7 @@ def main():
     if is_h:
         group[0].keep_zero_kl=True
     policy=BasePolicy(pc,seed=17,learner=group[0])
-    policy.backend.omega_stream = arm in oe.ARMS
+    policy.backend.omega_stream = arm in oe.ARMS or omega_h
     policy.backend.eos_ids=[151645,151643]
     atomic(out/"capacity.json",policy.backend.capacity)
     mirror=LocalMirror(out,cache/"ckpt",3)
@@ -409,7 +410,7 @@ def main():
     if pending:
         assess()
     def pin_if_due():
-        if is_h and formal and not pending and (r in (300,500) or (r==higher.WARM and arm=="H0")):
+        if is_h and formal and not pending and (r in (300,500) or (r==0 if omega_h else r==higher.WARM and arm=="H0")):
             mirror.flush()
             higher.pin(out,r,meta)
     pin_if_due()
@@ -444,11 +445,11 @@ def main():
             group[2].model.set_adapter(names[2])
             return progress_update(group[2],held,lambda:update(2,rows))
         samples,stats=cycle(*args,memory,arm,trial=not formal,progress=progress)
-        if arm in oe.ARMS:
+        if arm in oe.ARMS or omega_h:
             stats["stream"] = policy.backend.stream_stats
             policy.backend.stream_stats = []
             assert [x["groups"] for x in stats["stream"]]==[12,48]
-            stats["edit_loss"]="choice"
+            if not omega_h: stats["edit_loss"]="choice"
         stats["train_preemptions"]=policy.backend.check_preemption()
         n = stats["unique"]
         assert (
@@ -468,7 +469,8 @@ def main():
             stats["h_active"]=list(active)
             stats["h_frozen"]=frozen
             stats["h_D"]=sum(stats["future"])/12
-            stats["h_stage"]=((r-higher.WARM)//20 if formal and r>=higher.WARM else -1)
+            start=0 if omega_h else higher.WARM
+            stats["h_stage"]=((r-start)//20 if formal and r>=start else -1)
         stale = (
             stale + 1
             if not any(b["norm"] for b in updates) or not stats["mixed"]

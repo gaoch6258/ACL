@@ -87,6 +87,13 @@ def check(out,bench,arm):
     if arm.startswith("H"):
         from higher import active,sampling
         assert meta["sampling"]==sampling(bench)
+        if bench=='omega6':
+            assert meta['h_start']==0 and 'fork' not in meta and meta['rollout']=='bounded-u24'
+            assert all(sorted(s['total'] for s in x['agents']['C'].values())==[32,32] for x in evaluations)
+            for row in rows:
+                assert [v['groups'] for v in row['stream']]==[12,48]
+                assert all(v['peak']==24 and v['tokens']>0 and v['sec']>0 for v in row['stream'])
+                assert sum(v['refills'] for v in row['stream'])>0
         edits=0
         for i,row in enumerate(rows,1):
             ch=row['channels']

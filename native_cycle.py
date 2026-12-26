@@ -32,7 +32,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
     assert comm.world == 1 and remaining >= 60
     bands = BANDS[e.name]
     band = bands[(r-1)%len(bands)]
-    if trial and arm in ("V1","H5") and r==3:
+    if trial and r==3 and (arm in ("V1","H5") or (arm in higher.ARMS and e.name=="omega6")):
         band=bands[0]  # exercise inherited parent on a resumed process
     aux=random.Random(f"seven-17-{r}")
     probe_round=arm=="V7" and (r>=2 if trial else
@@ -214,7 +214,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             rows=[batch(author,j,[x]) for x in source["items"]]
             propose(author,rows)
         matrices.append(rows)
-    if arm in oe.ARMS and getattr(policy.backend, "omega_stream", False):
+    if (arm in oe.ARMS or arm in higher.ARMS) and getattr(policy.backend, "omega_stream", False):
         assert special and len(matrices)==3 and not gap and not probe_round
         solve(2,[t for rows in matrices for b in rows for t in b["items"]])
     else:
