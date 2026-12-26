@@ -46,3 +46,9 @@ python diagnostics/compare.py "$REPORT/H0F-100" "$REPORT/H5-100"
 ```
 
 Keep checkpoints and outputs on authorized cluster storage. The two feedback levels are assigned to different hosts. A second seed with reversed placement is needed to separate the host effect from feedback.
+
+When every formal run has finished, use the command below inside authorized storage. It checks the 296 ordered (ID, correct, truncated) triples at zero, requires a full evaluation schedule with no recorded preemptions, and compares the final five common points including 30k. It does not require or compare generated response strings.
+
+```sh
+python diagnostics/erdos_results.py "$PINS/H0" "$PINS/H1" "$PINS/H0F" "$PINS/H5"
+```
