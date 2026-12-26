@@ -13,9 +13,10 @@ from set_env import signature, sims
 from set_prompts import GOAL
 
 # cross, reasoning gap, dedicated adapters
-import seven, explore
+import seven, explore, higher
 ARMS = {f"V{i}":(True,i==4,i in (6,7)) for i in range(1,8)}
 ARMS.update(explore.ARMS)
+ARMS.update(higher.ARMS)
 import omega_edits as oe
 ARMS.update(oe.ARMS)
 ROLES = ("inspire","problem","answer")
@@ -31,7 +32,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
     assert comm.world == 1 and remaining >= 60
     bands = BANDS[e.name]
     band = bands[(r-1)%len(bands)]
-    if trial and arm=="V1" and r==3:
+    if trial and arm in ("V1","H5") and r==3:
         band=bands[0]  # exercise inherited parent on a resumed process
     aux=random.Random(f"seven-17-{r}")
     probe_round=arm=="V7" and (r>=2 if trial else
@@ -45,6 +46,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
     channels,reasons = Counter(), Counter()
     seen,records = [],[]
     samples = [[] for _ in AG]
+    feedback=getattr(memory,"h_feedback",{}).get(topic) if arm=="H5" else None
     def batch(i,slot,prior=(),draft=None):
         refs = hist[slot]
         anchors = [dict(obj=x["obj"],sig=signature(e.name,x["obj"])) for x in refs] + list(prior)
@@ -53,6 +55,11 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
         if draft is not None:
             b.update(width=1,draft=draft["obj"])
             anchors.append(draft)
+            if feedback:
+                assert feedback['round']<r
+                b["feedback"]=higher.advice(feedback)
+                channels["feedback_cells"]+=1
+                channels["feedback_source_round"]=feedback["round"]
             if e.name=="omega6":
                 b["target"]=draft["target"]
                 if arm in oe.EDIT:
@@ -72,7 +79,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
         select(i)
         sampler='standard'
         if special and i==1:
-            sampler=explore.sampling(arm)
+            sampler=higher.sampling(e.name) if arm in higher.ARMS else explore.sampling(arm)
             b_call+=1
         fill(policy,e,mode,band,i,bs,reasons,channels,sampler,1700000+10*r+b_call)
         assert all(len(b["items"])==b.get("width",4) for b in bs)
@@ -232,6 +239,8 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             scale=math.sqrt(getattr(memory,"future_ms",0.25)+1e-6)
             live=max(ds)-min(ds)>1e-9
             adv=[(-0.5 if t["copy"] else (d/scale if live else 0.)) for t,d in zip(items,ds)]
+            if arm=="H0":
+                adv=[-0.5 if t["copy"] else 0. for t in items]
             adv.extend([-1.]*len(errors))
         elif arm in ("E6","O6"):
             adv=explore.valid_adv(items,errors)
@@ -283,6 +292,13 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             memory.data[topic,s[2]].update(line=t["line"],depth=t["depth"])
     if arm in oe.FEEDBACK:
         oe.remember(memory,band,seen,r)
+    if arm in higher.ARMS:
+        if not hasattr(memory,"h_feedback"):memory.h_feedback={}
+        edits=[t for t in seen if t["solver"]==2]
+        assert len(edits)==48
+        memory.h_feedback[topic]=higher.summary(edits,r)
+        channels["h_json_edits"]=sum(t["attempt"]<2 for t in edits)
+        channels["h_complete_mixed"]=sum(t["complete_mixed"] for t in edits)
     coverage={}
     if e.name=="omega6":
         import omega_coverage as cov

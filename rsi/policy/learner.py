@@ -155,7 +155,7 @@ class Learner:
         # Retain individual fp32 reductions and the exact host accumulation order.
         # Only transfer them once at the end of the update.
         pending_stats = []
-        samples = [s for s in samples if s.advantage != 0 and s.weight > 0 and s.completion_ids]
+        samples = [s for s in samples if (s.advantage != 0 or getattr(self,'keep_zero_kl',False)) and s.weight > 0 and s.completion_ids]
         self.model.train()
         before = None
         for batch in self.batches(samples) + [None]:
@@ -192,11 +192,27 @@ class Learner:
             inputs = self._inputs(batch)
             with torch.no_grad(), self.model.disable_adapter():
                 ref, _ = self._forward(inputs)
+            if hasattr(self,'stage_anchor'):
+                # Only B. Evaluate a fixed adapter before constructing the current autograd graph.
+                with torch.no_grad():
+                    old={k:v.detach().clone() for k,v in self.params.items()}
+                    try:
+                        for k,v in self.params.items():v.copy_(self.stage_anchor[k])
+                        anchor,_=self._forward(inputs)
+                    finally:
+                        for k,v in self.params.items():v.copy_(old[k])
+                    del old
             cur, mask = self._forward(inputs if self.fast else self._inputs(batch))
             adv = torch.tensor([s.advantage for s in batch], device='cuda')[:, None]
             w = torch.tensor([s.weight for s in batch], device='cuda')
             diff = ref - cur
             per_tok = -adv * (cur - cur.detach()).exp() + self.cfg.kl_coef * (diff.exp() - diff - 1)
+            if hasattr(self,'stage_anchor'):
+                # Same sampled-token KL approximation as the original reference penalty.
+                gap=anchor-cur
+                penalty=gap.exp()-gap-1
+                per_tok=per_tok+self.stage_beta*penalty
+                stats.setdefault("stage_kl_sum",[]).append((penalty.detach()*mask).sum())
             per_seq = (per_tok * mask).sum(1) / mask.sum(1)
             (per_seq * w).sum().backward()
             r = stats['roles'][role]
@@ -214,6 +230,9 @@ class Learner:
             for (role,_,_), (weight, kl) in zip(pending_stats, pairs, strict=True):
                 self._role_weight[role] = self._role_weight.get(role, 0.0) + weight
                 stats['kl'] += kl
+        if "stage_kl_sum" in stats:
+            stats["stage_kl"]=torch.stack(stats.pop("stage_kl_sum")).sum().item()/max(1,stats["tokens"])
+            assert math.isfinite(stats["stage_kl"])
         self.model.eval()
         return stats
 

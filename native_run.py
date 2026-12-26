@@ -189,7 +189,11 @@ def main():
               world=1,eval_max_seqs=24,train_max_seqs=24,
               sources={str(f):hashlib.sha256(f.read_bytes()).hexdigest() for f in sources})
     from fork_v6 import fork_digest, fork_state
-    import explore
+    import explore, higher
+    is_h=arm in higher.ARMS
+    if is_h:
+        higher.meta_update(meta,formal,out)
+        if formal: fork_state=higher.fork
     if arm in oe.ARMS:
         meta.update(structural=arm in oe.EDIT,feedback=arm in oe.FEEDBACK,
                     valid_only=arm=="O6",concise=arm=="O7",trial_required=True,
@@ -214,6 +218,8 @@ def main():
     group = actors(cfg)
     for i,b in enumerate(group):
         b.role_shares={ROLES[i]:1.} if special else dict(inspire=.25,problem=.25,answer=.50)
+    if is_h:
+        group[0].keep_zero_kl=True
     policy=BasePolicy(pc,seed=17,learner=group[0])
     policy.backend.omega_stream = arm in oe.ARMS
     policy.backend.eos_ids=[151645,151643]
@@ -227,6 +233,7 @@ def main():
     if previous and not resume:
         raise RuntimeError("missing pre-upgrade checkpoint")
     importing=bool(not resume and meta.get('fork'))
+    stage_ref=None
     if importing or resume:
         state=fork_state(meta) if importing else torch.load(resume,map_location="cpu",weights_only=False)
         state_meta_old = state["meta"] != meta
@@ -254,6 +261,9 @@ def main():
         torch.set_rng_state(rng["cpu"])
         torch.cuda.set_rng_state(rng["gpu"])
         saved_digests = state["digests"]
+        if arm=="H4" and resume:
+            stage_ref=state.get("stage_ref")
+            assert not r%20 or stage_ref is not None
         del state
     else:
         random.seed(17 + comm.rank)
@@ -276,7 +286,7 @@ def main():
     initial = check()
     if importing:
         assert initial==saved_digests
-        atomic(out/"fork.json",dict(round=r,questions=q,digests=initial,sha256=meta['fork'],source="V6"))
+        atomic(out/"fork.json",dict(round=r,questions=q,digests=initial,sha256=meta['fork'],source="H0" if is_h else "V6"))
         atomic(out/"evals.jsonl","".join(json.dumps(x)+"\n" for x in history))
         print("INA_FORK",r,q,meta["fork"],flush=True)
     if resume:
@@ -316,6 +326,7 @@ def main():
             ]
             state = dict(meta=meta,actors=data,memory=memory,stale=stale,
                          rng=rng,round=r,questions=q,version=r,evals=history,pending=pending,digests=dig)
+            if arm=="H4":state['stage_ref']=stage_ref
             mirror.save(name,state)
             print("INA_SAVE", r, q, [z["calls"] for z in rng], pending, flush=True)
         comm.barrier()
@@ -397,6 +408,11 @@ def main():
         atomic(out/"config.json",meta)
     if pending:
         assess()
+    def pin_if_due():
+        if is_h and formal and not pending and (r in (300,500) or (r==100 and arm=="H0")):
+            mirror.flush()
+            higher.pin(out,r,meta)
+    pin_if_due()
     while q < budget and (not limit or r < limit):
         if any(comm.all_gather(stopping)):
             save()
@@ -404,6 +420,14 @@ def main():
         tic = time.monotonic()
         args = (policy, env, comm, r + 1, router.select, budget - q)
         updates=[None]*3
+        active=higher.active(arm,r+1,not formal) if is_h else (True,True,True)
+        if arm=="H4":
+            if r%20==0: stage_ref=group[1].adapter_state()
+            assert stage_ref is not None
+            if r%20==0 or not hasattr(group[1],"stage_anchor"):
+                group[1].stage_anchor={k:v.to("cuda") for k,v in stage_ref.items()}
+            group[1].stage_beta=higher.BETA
+        frozen={i:higher.state_digest(b) for i,b in enumerate(group) if not active[i] and not formal}
         def update(i,rows):
             assert updates[i] is None
             b=group[i]
@@ -436,7 +460,15 @@ def main():
         assert all(x == n for x in comm.all_gather(n))
         gen = time.monotonic() - tic
         for i in range(3):
-            if updates[i] is None:update(i,samples[i])
+            if not active[i]:
+                updates[i]=dict(norm=0.,roles={},frozen=True,local={})
+            elif updates[i] is None:update(i,samples[i])
+        if is_h:
+            for i,digest in frozen.items():assert higher.state_digest(group[i])==digest
+            stats["h_active"]=list(active)
+            stats["h_frozen"]=frozen
+            stats["h_D"]=sum(stats["future"])/12
+            stats["h_stage"]=((r-100)//20 if formal and r>=100 else -1)
         stale = (
             stale + 1
             if not any(b["norm"] for b in updates) or not stats["mixed"]
@@ -499,6 +531,7 @@ def main():
             save()
         if pending:
             assess()
+        pin_if_due()
         if halted:
             break
     comm.barrier()

@@ -39,11 +39,13 @@ def check(out,bench,arm):
                 assert math.isfinite(norm)
                 if norm>0:
                     roles.add(role)
-    assert roles=={"inspire","answer","problem"},roles
+    expected={"inspire","answer","problem"}
+    if arm=="H2":expected.remove("problem")
+    assert roles==expected,roles
     c=[row["channels"] for row in rows]
     assert all(math.isfinite(d) for row in rows for d in row["future"])
     assert all(len(row["ranks"][0]["updates"])==3 for row in rows)
-    assert all(any(row["ranks"][0]["updates"][i]["norm"]>0 for row in rows) for i in range(3))
+    assert all(any(row["ranks"][0]["updates"][i]["norm"]>0 for row in rows) for i in range(3) if not (arm=="H2" and i==1))
     if arm.startswith('E'):
         from explore import sampling
         mode=sampling(arm)
@@ -82,6 +84,30 @@ def check(out,bench,arm):
     # A cold-start lower bound. Include all proposal retries, probes and optimization.
     floor=dict(crux=360,knights=480,erdos=360,omega6=240)[bench]
     extra={}
+    if arm.startswith("H"):
+        from higher import active,sampling
+        assert meta["sampling"]==sampling(bench)
+        edits=0
+        for i,row in enumerate(rows,1):
+            ch=row['channels']
+            updates=row['ranks'][0]['updates']
+            mask=active(arm,i,True)
+            assert row['h_active']==list(mask)
+            for j,u in enumerate(updates):
+                assert (not u.get('frozen',False))==mask[j]
+                if not mask[j]:assert u['norm']==0 and str(j) in row['h_frozen']
+            assert len([b for b in row['sets'] if b['role']=='inspire'])==3
+            if arm=='H0':
+                assert all(t['adv']==(-0.5 if t['copy'] else 0.) for b in row['sets'] if b['role']=='inspire' for t in b['items'])
+            if arm=='H4': assert math.isfinite(updates[1]['local']['stage_kl'])
+            if arm=='H5' and i==3: assert ch['feedback_cells']==48 and ch['feedback_source_round']==1
+            if meta['sampling']=='E3':
+                assert ch['vd_samples']>0 and ch['vd_calls']>0
+                assert len({v for k,v in ch.items() if k.startswith("vd_mask_")})==4
+            edits+=ch['h_json_edits']
+        if meta['sampling']=='E3':assert edits>=15, ('too few nonfallback edits',edits)
+        assert sum(ch['h_complete_mixed'] for ch in c)>0
+        extra=dict(mode=meta['sampling'],json_edits=edits,zero=load(out/'zero.json'))
     if arm.startswith("O"):
         from omega_release import BASE_QPH, digest
         from omega_edits import EDIT
