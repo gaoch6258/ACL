@@ -1,6 +1,6 @@
 # Independent INA, H0–H5
 
-Training uses the pinned source tree at 51ee860. A proposes inspirations, B attempts them and revises drafts, C solves the resulting tasks. Only C is evaluated on benchmark test sets. Each arm includes the same first 6,000 groups per task. Warmup belongs to H0. A receives copy and rejection penalties with the usual KL term. Its delayed quality difference is measured but omitted from optimization. Rounds 101–500 add 24,000 groups to each arm.
+The original warm-start protocol used the pinned source tree at 51ee860. See below for the separate Erdős protocol. A proposes inspirations, B attempts them and revises drafts, C solves the resulting tasks. Only C is evaluated on benchmark test sets. Each arm includes the same first 6,000 groups per task. Warmup belongs to H0. A receives copy and rejection penalties with the usual KL term. Its delayed quality difference is measured but omitted from optimization. Rounds 101–500 add 24,000 groups to each arm.
 
 | Arm | Intervention after the fork |
 | --- | --- |
@@ -28,3 +28,21 @@ Repeat for other arms and R500. For a preliminary smoke check, use the R100 pin 
 Use the same R100 memory, fixed B and C, disjoint evaluation request seeds, drafts and masks. Each A independently proposes four questions. Select two from each without looking at scores and randomly interleave them in a 4×4 matrix. Every column contains a self-revision and three inspired revisions. Score each origin within each column first, then average over columns. The self-revision input and decoded answer hashes must match across compared runs. The first three matrices repeat as a reproducibility check. Each candidate costs 48 matrices plus three replay matrices, hence 8,160 solver responses, plus proposals. Report this cost separately.
 
 T measures the candidate-inspired quality, S the self-revision quality, I their difference. Delta compares the candidate with early A in the same matrix. The primary development comparison subtracts H0's delta at the same stage. The 16 batches of three matrices are resampled within difficulty strata, with equal weight per stratum. Knights has five strata so one receives four batches and the others three. Intervals describe panel variability at a single training seed. Exploratory comparisons involving a changed B schedule also include that intervention. Only H1 vs H0 isolates the addition of the delayed reward under joint training. Independent confirmation requires new drafts and a matched no-reward control for the selected schedule.
+
+## Erdős factorial experiment
+
+Use revision 6f068d8 of the training code. All four arms start at zero with the same E3 sampler and independent 4B Base LoRA adapters for A, B and C. Each run covers 500 rounds of 60 groups. H0 and H1 have no student feedback. H0F and H5 expose the previous same-band aggregate to B starting in round 10. H1 and H5 apply the delayed difference to A. H0 and H0F still log it. Hold constant all other penalties and the KL term.
+
+Use numeric GPU ordinals with native V0 and verify the physical UUID. In a separate trial directory for each arm, resume after 60 groups, finish 600 and validate using native_check.py. Require identical formal zero signatures on all 296 questions before releasing R0. Record C accuracy when crossing each 1,024-group interval and at 30,000. Compare H1 minus H0 and H5 minus H0F over the last five common formal evaluation points. Report both differences, their interaction and each final accuracy. Do not use the trials for model selection.
+
+For offline analysis retain the H0 R0 directory and the sibling formal/zero.json files. Keep both partners and the starting memory fixed. Replay the same nine graph conditions four times each, drawing 108 matrices and repeating three for a consistency check. The H1 diagnostic prompt with no feedback is shared across arms to test transfer. Each candidate costs 17,760 solver responses plus proposals. At each of R100, R200, R300, R400 and R500 use the same H0 R0 anchor for all four candidates. Use only a separately allocated idle GPU. Example for R100
+
+```sh
+for arm in H0 H1 H0F H5; do
+  bash diagnostics/run.sh "$GPU" "$PINS/H0/formal/pins/r0" "$PINS/$arm/formal/pins/r100" "$REPORT/$arm-100"
+done
+python diagnostics/compare.py "$REPORT/H0-100" "$REPORT/H1-100"
+python diagnostics/compare.py "$REPORT/H0F-100" "$REPORT/H5-100"
+```
+
+Keep checkpoints and outputs on authorized cluster storage. The two feedback levels are assigned to different hosts. A second seed with reversed placement is needed to separate the host effect from feedback.

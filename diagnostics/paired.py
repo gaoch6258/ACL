@@ -168,10 +168,22 @@ def main(prefix,candidate,output):
     assert __debug__ and os.environ['INA_NATIVE']=='1' and os.environ['VLLM_USE_V1']=='0'
     assert torch.cuda.device_count()==1 and os.environ['INA_EXPECTED_UUID'].lower().removeprefix('gpu-')==str(torch.cuda.get_device_properties(0).uuid).lower().removeprefix('gpu-')
     base,p0=load_pin(prefix)
-    assert p0['arm']=='H0' and 20<=p0['round']<=100
+    graph=p0['bench']=='erdos'
+    assert p0['arm']=='H0' and (p0['round']==0 if graph else 20<=p0['round']<=100)
     other,p1=(base,p0) if candidate==prefix else load_pin(candidate)
     assert all(p1[k]==p0[k] for k in ['bench','mode','zero'])
-    if other is not base:
+    if graph:
+        assert p0['mode']=='E3' and p1['arm'] in ('H0','H0F','H1','H5')
+        assert other is base or p1['round'] in range(100,501,100)
+        a,b=base['meta'],other['meta']
+        assert a['h_start']==b['h_start']==0
+        assert all(a[k]==b[k] for k in ('sources','versions','seeds','erdos_sha256','kv_blocks','head_chunk'))
+        assert a['config']['policy']==b['config']['policy']
+        def signature(pin):
+            return json.loads((pin.parents[1]/'zero.json').read_text())
+        assert signature(prefix)==signature(candidate)
+        os.environ['INA_ERDOS_40G']='1'
+    elif other is not base:
         assert p1['round'] in [300,500]
         if p1['arm']!='H0':
             assert other['meta']['fork']==p0['sha256']
@@ -183,6 +195,9 @@ def main(prefix,candidate,output):
     cfg=from_dict(base['meta']['config'])
     cfg.policy.model=str((cache/'models'/'Qwen3-4B-Base').resolve())
     data=str(cache/cfg.env.data_dir)
+    if graph:
+        assert sha(Path(data)/'test.jsonl')==base['meta']['erdos_sha256']
+    blocks=range(100001,100001+(36 if graph else 16))
     e=nr.BaseKnights(data_dir=data) if name=='knights' else nr.tasks.create(name,data)
     comm=nr.Comm()
     group=nr.actors(cfg)
@@ -191,10 +206,13 @@ def main(prefix,candidate,output):
         assert z.keys()==b.params.keys()
         b.load_state(z,None)
     pol=nr.BasePolicy(cfg.policy,seed=17,learner=group[0])
+    if graph:
+        assert pol.backend.capacity['blocks']==base['meta']['kv_blocks']
+        pol.backend.omega_stream=False  # separate independent self-edit controls
     pol.backend.eos_ids=[151645,151643]
     router=nr.Router(group,pol,comm)
     router.publish(p0['round'])
-    panel={r:block(pol,e,comm,router.select,base['memory'],r,capture=True) for r in range(100001,100017)}
+    panel={r:block(pol,e,comm,router.select,base['memory'],r,capture=True) for r in blocks}
     pol.backend.check_preemption()
     new_a=other['actors'][0]['adapter']
     assert new_a.keys()==group[0].params.keys()
@@ -208,7 +226,7 @@ def main(prefix,candidate,output):
     else:
         nr.atomic(output/'meta.json',meta)
     files={}
-    for r in range(100001,100017):
+    for r in blocks:
         dest=output/f'{r}.json'
         start=time.monotonic()
         if not dest.exists() or r==100001:

@@ -12,8 +12,8 @@ class Synthetic(Stream):
             yield from super().generate([g])
 
 def check():
-    for name in ['crux','knights']:
-        env = create(name,None) if name=='crux' else BaseKnights(None)
+    for name in ['crux','knights','erdos']:
+        env = create(name,None) if name!='knights' else BaseKnights(None)
         env.grade=lambda task,s:NS(correct=0,answer_key=None)
         m=Memory()
         with patch('explore.draws',lambda policy,gens,*a:policy.generate(gens)):
@@ -46,6 +46,16 @@ def compare_test():
     try:compare((meta,a),(dict(meta,arm='H1'),b))
     except AssertionError:pass
     else:raise AssertionError('drift ignored')
+    from field_budget import BANDS
+    meta.update(bench='erdos',stage=100)
+    a=[dict(a[0],block=i,band=list(BANDS['erdos'][i%9])) for i in range(36)]
+    b=[dict(x,matrices=b[0]['matrices']) for x in a]
+    for off,on in [('H0','H1'),('H0F','H5')]:
+        report=compare((dict(meta,arm=off),a),(dict(meta,arm=on),b))
+        assert report['matrices']==108 and abs(report['results']['difference_in_changes']['mean']-.1)<1e-9
+    try:compare((meta,a),(dict(meta,arm='H5'),b))
+    except AssertionError:pass
+    else:raise AssertionError('confounded contrast')
     print('paired comparison and drift rejection passed')
 
 if __name__=='__main__':compare_test()

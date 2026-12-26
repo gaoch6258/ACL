@@ -12,6 +12,7 @@ def test_roles():
         return p.generate(gens)
     for bench in ['knights','crux']:
         for arm in higher.ARMS:
+            if arm=='H0F':continue
             e=BaseKnights(None) if bench=='knights' else create(bench,None)
             rnd=random.Random(1)
             e.grade=lambda task,txt:NS(correct=rnd.randrange(2),answer_key=None)
