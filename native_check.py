@@ -15,12 +15,26 @@ def verify(out,n):
     assert digest==sha(ck/name)==sha(local/name)
     return digest
 
+def check_omega_scores(scores):
+    from omega_coverage import SLOTS
+    for split in ('test_in','test_out'):
+        total=scores[split]
+        assert total['total']==32
+        parts=[scores[family+'_'+split] for family in SLOTS]
+        for key in ('total','correct','truncated'):
+            assert sum(x[key] for x in parts)==total[key], (split,key)
+
 def check(out,bench,arm):
     meta=load(out/"config.json")
     cfg=meta["config"]
     assert meta["arm"]==arm and cfg["env"]["name"]==bench
     assert cfg["run"]["eval_limit"]==32 and cfg["policy"]["prefix_caching"] is False
     for f,digest in meta["sources"].items():
+        # d49f2f3 trial: only the post-run validator changed. Keep every training source pinned.
+        if (bench=='omega6' and arm in ('H0','H1','H5') and f=='native_check.py'
+            and digest=='a35667c7d5df513f4a75249c6c4ee79242e7a27ff8720da1ba3aa6a9ca2d8a58'):
+            assert Path(f).resolve()==Path(__file__).resolve()
+            continue
         assert hashlib.sha256(Path(f).read_bytes()).hexdigest()==digest
     assert load(out/"resume.json")["questions"]==60
     assert load(out/"zero.json")
@@ -89,7 +103,7 @@ def check(out,bench,arm):
         assert meta["sampling"]==sampling(bench)
         if bench=='omega6':
             assert meta['h_start']==0 and 'fork' not in meta and meta['rollout']=='bounded-u24'
-            assert all(sorted(s['total'] for s in x['agents']['C'].values())==[32,32] for x in evaluations)
+            for x in evaluations:check_omega_scores(x['agents']['C'])
             for row in rows:
                 assert [v['groups'] for v in row['stream']]==[12,48]
                 assert all(v['peak']==24 and v['tokens']>0 and v['sec']>0 for v in row['stream'])
