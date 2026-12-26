@@ -428,7 +428,27 @@ def main():
         if (r%100==0 if graph_h else (r in (300,500) or (r==0 if omega_h else r==higher.WARM and arm=="H0"))):
             mirror.flush()
             higher.pin(out,r,meta)
+    def validate_inline():
+        if not (graph_h and formal):return
+        from native_check import check, verify
+        for step in meta['acceptance_rounds']:
+            if r<step:continue
+            record=out/'acceptance'/f'r{step}.json'
+            if record.exists():
+                status=json.loads(record.read_text())
+                assert status['arm']==arm and status['groups']==step*60 and status['sources']==meta['sources']
+                continue
+            assert r==step,'missing earlier acceptance record'
+            mirror.flush()
+            status=check(out,bench,arm,inline_round=step)
+            status['included_in_budget']=True
+            atomic(record,status)
+            print('INA_ACCEPTED',r,q,status['trial_qph'],flush=True)
+        if r==1:
+            mirror.flush()
+            verify(out,1)
     pin_if_due()
+    validate_inline()
     while q < budget and (not limit or r < limit):
         if any(comm.all_gather(stopping)):
             save()
@@ -551,11 +571,13 @@ def main():
             or halted
             or r == limit
             or (formal and r <= 6)
+            or r in meta.get("acceptance_rounds",[])
         ):
             save()
         if pending:
             assess()
         pin_if_due()
+        if r in (1,3,10):validate_inline()
         if halted:
             break
     comm.barrier()

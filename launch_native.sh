@@ -57,7 +57,13 @@ run(){
     echo "$pid" >"$home/train.pid"
     wait "$pid"
 }
-if [[ $arm == O* && ${INA_TRIAL_ONLY:-0} == 0 ]]; then
+if [[ $bench == erdos && $arm == H* && ${INA_TRIAL_ONLY:-0} == 0 ]]; then
+    # Keep every training group. Never silently initialize over a legacy prefix.
+    if [[ -e $home/trial/ckpt/LATEST ]]; then
+        echo 'Use the original release and the verified prefix bridge for existing runs.' >&2
+        exit 2
+    fi
+elif [[ $arm == O* && ${INA_TRIAL_ONLY:-0} == 0 ]]; then
     test -s "${INA_O_TRIAL_DIR:-$home/trial}/PASS.json"
 else
     if [[ ! -f "$home/trial/PASS.json" ]]; then

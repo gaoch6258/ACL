@@ -70,16 +70,14 @@ def meta_update(meta,formal,out):
         meta.update(h_start=0,rollout='bounded-u24',trial_required=True)
     meta.update(h_protocol=1,sampling=sampling(bench),stage_beta=BETA if arm=='H4' else 0.)
     if not formal:return
+    if bench=='erdos':
+        meta.pop('trial_groups')
+        meta.update(trial_required=False,acceptance_rounds=[3,10])
+        return
     gate=read(out.parent/'trial'/'PASS.json')
     assert gate['arm']==arm and gate['bench']==bench and gate['preemptions']==0
     assert gate['mode']==meta['sampling'] and gate['trial_qph']>=gate['min_qph']
-    if bench in ('omega6','erdos'):
-        if bench=='erdos':
-            assert gate['groups']==600 and gate['sources']==meta['sources']
-            trial=read(out.parent/'trial'/'config.json')
-            for k in ('versions','seeds','train_max_seqs','eval_max_seqs','erdos_sha256','kv_blocks','head_chunk'):
-                assert trial[k]==meta[k]
-            assert trial['config']['policy']==meta['config']['policy']
+    if bench=='omega6':
         assert gate['zero']==read(out.parent/'trial'/'zero.json')
         return
     if arm!='H0':
@@ -121,7 +119,7 @@ def pin(out,r,meta,*,snapshot=None):
     if not p.exists():atomic(p,write)
     assert sha(p)==digest
     report=dict(round=r,questions=r*60,sha256=digest,bench=meta['config']['env']['name'],
-                arm=meta['arm'],mode=meta['sampling'],zero=read(out.parent/'trial'/'zero.json'))
+                arm=meta['arm'],mode=meta['sampling'],zero=read((out if meta.get('acceptance_rounds') else out.parent/'trial')/'zero.json'))
     if r==WARM and report['bench']!='erdos':
         assert meta['arm']=='H0'
         bands={}

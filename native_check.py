@@ -24,11 +24,15 @@ def check_omega_scores(scores):
         for key in ('total','correct','truncated'):
             assert sum(x[key] for x in parts)==total[key], (split,key)
 
-def check(out,bench,arm):
+def check(out,bench,arm,*,inline_round=None):
     meta=load(out/"config.json")
     cfg=meta["config"]
     assert meta["arm"]==arm and cfg["env"]["name"]==bench
-    assert cfg["run"]["eval_limit"]==32 and cfg["policy"]["prefix_caching"] is False
+    inline=inline_round is not None
+    if inline:
+        assert out.name=='formal' and bench=='erdos' and arm in ('H0','H0F','H1','H5')
+        assert inline_round in (3,10) and meta['acceptance_rounds']==[3,10] and not meta['trial_required']
+    assert cfg["run"]["eval_limit"]==(0 if inline else 32) and cfg["policy"]["prefix_caching"] is False
     for f,digest in meta["sources"].items():
         # d49f2f3 trial: only the post-run validator changed. Keep every training source pinned.
         if (bench=='omega6' and arm in ('H0','H1','H5') and f=='native_check.py'
@@ -36,12 +40,12 @@ def check(out,bench,arm):
             assert Path(f).resolve()==Path(__file__).resolve()
             continue
         assert hashlib.sha256(Path(f).read_bytes()).hexdigest()==digest
-    assert load(out/"resume.json")["questions"]==60
+    if not inline:assert load(out/"resume.json")["questions"]==60
     assert load(out/"zero.json")
     cap=load(out/"capacity.json")
     assert cap["max_num_seqs"]==24 and cap["blocks"]*.98>=cap["required"]
     graph_h=bench=="erdos" and arm.startswith("H")
-    rounds=10 if graph_h else 3
+    rounds=inline_round if inline else (10 if graph_h else 3)
     groups=60*rounds
     rows=[load(out/"rounds"/f"round-{n:06d}.json") for n in range(1,rounds+1)]
     roles=set()
@@ -93,7 +97,7 @@ def check(out,bench,arm):
         assert any(a.get("paired",0)>0 for a in c),"no mixed transfer pairs"
         assert any(t.get("paired") and abs(t["future"])>0 for row in rows for b in row["sets"] for t in b["items"])
     evaluations=[json.loads(x) for x in (out/"evals.jsonl").read_text().splitlines()]
-    assert [x["questions"] for x in evaluations]==[0,groups]
+    assert [x["questions"] for x in evaluations]==([0] if inline else [0,groups])
     assert all(x["eval_preemptions"]==0 and x["eval_max_seqs"]==24 for x in evaluations)
     assert set(evaluations[-1]["agents"])==set("C" if meta["special"] else "ABC")
     total=sum(row["ranks"][0]["sec"] for row in rows)
@@ -106,14 +110,16 @@ def check(out,bench,arm):
         assert meta["sampling"]==sampling(bench)
         if graph_h:
             from field_budget import BANDS
-            assert meta['trial_groups']==groups and meta['sampling']=='E3'
+            if not inline:assert meta['trial_groups']==groups
+            assert meta['sampling']=='E3'
             assert cap['blocks']==meta['kv_blocks']==6400 and cap['max_model_len']==4096
-            assert all(x['agents']['C']['total']==32 for x in evaluations)
+            assert all(x['agents']['C']['total']==(296 if inline else 32) for x in evaluations)
             assert all(r['cuda_peak_allocated']>0 and r['cuda_peak_reserved']>0 for r in rows)
-            assert [tuple(r['band']) for r in rows]==list(BANDS['erdos'])+[BANDS['erdos'][0]]
+            assert [tuple(r['band']) for r in rows]==(list(BANDS['erdos'])+[BANDS['erdos'][0]])[:rounds]
             assert all(not ch.get('feedback_cells') for ch in c[:9])
-            assert c[9].get('feedback_cells',0)==(48 if arm in FEEDBACK else 0)
-            if arm in FEEDBACK:assert c[9]['feedback_source_round']==1
+            if rounds==10:
+                assert c[9].get('feedback_cells',0)==(48 if arm in FEEDBACK else 0)
+                if arm in FEEDBACK:assert c[9]['feedback_source_round']==1
             if arm not in NO_DELAY:
                 assert any(t['adv'] and not t['copy'] for r in rows for b in r['sets']
                            if b['role']=='inspire' for t in b['items'])
