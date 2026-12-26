@@ -207,8 +207,12 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             rows=[batch(author,j,[x]) for x in source["items"]]
             propose(author,rows)
         matrices.append(rows)
-    for k,rows in enumerate(matrices):
-        solve(2 if special else (k+2)%3,[t for b in rows for t in b["items"]])
+    if arm in oe.ARMS and getattr(policy.backend, "omega_stream", False):
+        assert special and len(matrices)==3 and not gap and not probe_round
+        solve(2,[t for rows in matrices for b in rows for t in b["items"]])
+    else:
+        for k,rows in enumerate(matrices):
+            solve(2 if special else (k+2)%3,[t for b in rows for t in b["items"]])
     assert len(seen)==60
     if probe_round:
         assert len(held)==12 and len(samples[2])==36*8

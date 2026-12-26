@@ -46,9 +46,8 @@ run(){
     echo "$pid" >"$home/train.pid"
     wait "$pid"
 }
-if [[ $arm == O* ]]; then
-    [[ ${INA_TRIAL_ONLY:-0} == 0 ]]
-    printf '%s\n' 'formal only, no trial' >"$home/run_mode"
+if [[ $arm == O* && ${INA_TRIAL_ONLY:-0} == 0 ]]; then
+    test -s "${INA_O_TRIAL_DIR:-$home/trial}/PASS.json"
 else
     if [[ ! -f "$home/trial/PASS.json" ]]; then
         test ! -e "$home/formal/config.json"

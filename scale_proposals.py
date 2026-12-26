@@ -102,7 +102,7 @@ def fill(policy, e, mode, band, agent, batches, reasons, stats, sampler="standar
         answers=explore.draws(policy,gens,sampler,mask_seed,numeric,stats)
         for (b, slot), g, draws in zip(jobs, gens, answers, strict=True):
             pid = policy.encode(g.prompt)
-            allowed = policy.allowed(g.choice) if numeric else None
+            allowed = policy.allowed(g.choice) if g.choice is not None else None
             b["attempt"]=attempt
             candidates=[]
             for ids, text, trunc in draws:
@@ -110,6 +110,9 @@ def fill(policy, e, mode, band, agent, batches, reasons, stats, sampler="standar
                     raise RuntimeError("empty proposal")
                 stats[channel+"_draws"] += 1
                 seq = (pid, ids, allowed)
+                if edit:
+                    assert len(ids)==8 and len(allowed)==10 and all(x in allowed for x in ids)
+                    stats["edits_masked"] += 1
                 if numeric and p0 and slot not in b["needs"]:
                     stats["digits_surplus"] += 1
                     continue

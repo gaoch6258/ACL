@@ -81,11 +81,29 @@ def check(out,bench,arm):
     qph=180*3600/total
     # A cold-start lower bound. Include all proposal retries, probes and optimization.
     floor=dict(crux=360,knights=480,erdos=360,omega6=240)[bench]
+    extra={}
+    if arm.startswith("O"):
+        from omega_release import BASE_QPH, digest
+        from omega_edits import EDIT
+        assert bench=="omega6" and meta["trial_required"]
+        floor=max(floor,1.10*BASE_QPH[arm])
+        refills=0
+        for row in rows:
+            assert row["edit_loss"]=="choice"
+            assert [v["groups"] for v in row["stream"]]==[12,48]
+            for v in row["stream"]:
+                assert v["peak"]==24 and v["tokens"]>0 and v["sec"]>0
+                refills+=v["refills"]
+            if arm in EDIT:
+                ch=row["channels"]
+                assert ch["edits_masked"]==ch["edits_draws"]==96
+        assert refills>0
+        extra=dict(trial_meta=digest(meta),refills=refills)
     print("INA_THROUGHPUT",qph,floor,flush=True)
     assert math.isfinite(qph) and qph>=floor,(qph,floor)
     digest=verify(out,3)
     return dict(arm=arm,bench=bench,roles=sorted(roles),trial_qph=qph,min_qph=floor,
-                trial_sha256=digest,capacity=cap,preemptions=0)
+                trial_sha256=digest,capacity=cap,preemptions=0,**extra)
 
 if __name__=="__main__":
     path,bench,arm=sys.argv[1:]

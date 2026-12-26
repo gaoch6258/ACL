@@ -142,7 +142,7 @@ def main():
     import omega_edits as oe
     large=arm in oe.LARGE
     if arm in oe.ARMS:
-        assert bench=="omega6" and stage=="formal"
+        assert bench=="omega6"
     special=ARMS[arm][2]
     assert arm!="V7" or bench in ("crux","omega6")
     budget=30000
@@ -192,19 +192,30 @@ def main():
     import explore
     if arm in oe.ARMS:
         meta.update(structural=arm in oe.EDIT,feedback=arm in oe.FEEDBACK,
-                    valid_only=arm=="O6",concise=arm=="O7",trial_required=False)
+                    valid_only=arm=="O6",concise=arm=="O7",trial_required=True,
+                    rollout="bounded-u24",edit_loss="choice")
+        if formal:
+            from omega_release import validate_pass
+            validate_pass(Path(os.getenv("INA_O_TRIAL_DIR",out.parent/"trial")),meta)
     if arm.startswith("E"):
         assert bench==("knights" if arm=="E6" else "crux")
         meta.update(sampling=explore.sampling(arm),fork=fork_digest(arm) if formal else None)
+    previous = None
     if comm.is_main:
         if (out / "config.json").exists():
-            assert json.loads((out / "config.json").read_text()) == meta
+            old = json.loads((out / "config.json").read_text())
+            if old != meta:
+                from omega_release import validate_previous
+                assert formal and arm in oe.ARMS
+                validate_previous(old,meta)
+                previous = old
         else:
             atomic(out / "config.json", meta)
     group = actors(cfg)
     for i,b in enumerate(group):
         b.role_shares={ROLES[i]:1.} if special else dict(inspire=.25,problem=.25,answer=.50)
     policy=BasePolicy(pc,seed=17,learner=group[0])
+    policy.backend.omega_stream = arm in oe.ARMS
     policy.backend.eos_ids=[151645,151643]
     atomic(out/"capacity.json",policy.backend.capacity)
     mirror=LocalMirror(out,cache/"ckpt",3)
@@ -213,11 +224,14 @@ def main():
     history = []
     pending = True
     resume=mirror.resume_path()
+    if previous and not resume:
+        raise RuntimeError("missing pre-upgrade checkpoint")
     importing=bool(not resume and meta.get('fork'))
     if importing or resume:
         state=fork_state(meta) if importing else torch.load(resume,map_location="cpu",weights_only=False)
+        state_meta_old = state["meta"] != meta
         if not importing:
-            assert state["meta"]==meta
+            assert state["meta"]==meta or (previous and state["meta"]==previous)
         assert len(state["actors"]) == 3
         r, q, history, pending = map(
             state.get, ["round", "questions", "evals", "pending"]
@@ -267,6 +281,9 @@ def main():
         print("INA_FORK",r,q,meta["fork"],flush=True)
     if resume:
         assert initial == saved_digests
+        if previous and state_meta_old:
+            from omega_release import archive_boundary
+            archive_boundary(out,resume,previous,meta,r,q,initial)
         atomic(out/"resume.json",dict(round=r,questions=q,digests=initial))
     router.publish(r)
     print(
@@ -373,6 +390,11 @@ def main():
     if importing:
         save()
         mirror.flush()
+    if previous:
+        # Install the new manifest only after both checkpoint copies are durable.
+        save()
+        mirror.flush()
+        atomic(out/"config.json",meta)
     if pending:
         assess()
     while q < budget and (not limit or r < limit):
@@ -398,6 +420,11 @@ def main():
             group[2].model.set_adapter(names[2])
             return progress_update(group[2],held,lambda:update(2,rows))
         samples,stats=cycle(*args,memory,arm,trial=not formal,progress=progress)
+        if arm in oe.ARMS:
+            stats["stream"] = policy.backend.stream_stats
+            policy.backend.stream_stats = []
+            assert [x["groups"] for x in stats["stream"]]==[12,48]
+            stats["edit_loss"]="choice"
         stats["train_preemptions"]=policy.backend.check_preemption()
         n = stats["unique"]
         assert (

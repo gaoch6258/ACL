@@ -110,7 +110,7 @@ class Learner:
                 lut = {t: j for j, t in enumerate(s.allowed_ids)}
                 n = len(s.completion_ids)
                 rows += [s.allowed_ids] * n
-                local += [lut.get(t, 0) for t in s.completion_ids]   # labels index into the allowed set
+                local += [lut[t] for t in s.completion_ids]   # never silently relabel a masked token
             allowed = torch.tensor(rows, device='cuda')
             flat_labels = torch.tensor(local, device='cuda')
         return ids, attn, pos, c, mask, flat_labels, allowed
@@ -152,6 +152,9 @@ class Learner:
         action kind dominates the clipped update."""
         import time
         stats = dict(tokens=0, samples=0, kl=0.0, roles={})
+        # Retain individual fp32 reductions and the exact host accumulation order.
+        # Only transfer them once at the end of the update.
+        pending_stats = []
         samples = [s for s in samples if s.advantage != 0 and s.weight > 0 and s.completion_ids]
         self.model.train()
         before = None
@@ -197,7 +200,8 @@ class Learner:
             per_seq = (per_tok * mask).sum(1) / mask.sum(1)
             (per_seq * w).sum().backward()
             r = stats['roles'][role]
-            self._role_weight[role] = self._role_weight.get(role, 0.0) + float(w.sum())
+            with torch.no_grad():
+                pending_stats.append((role, w.sum(), ((diff.exp() - diff - 1) * mask).sum()))
             r['samples'] += len(batch)
             ntokens = sum(len(s.completion_ids) for s in batch)
             r['tokens'] += ntokens
@@ -205,7 +209,11 @@ class Learner:
             r['batches'] += 1
             stats['tokens'] += ntokens
             stats['samples'] += len(batch)
-            stats['kl'] += float(((diff.exp() - diff - 1) * mask).sum())
+        if pending_stats:
+            pairs = torch.stack([v for _,w,k in pending_stats for v in (w,k)]).view(-1,2).tolist()
+            for (role,_,_), (weight, kl) in zip(pending_stats, pairs, strict=True):
+                self._role_weight[role] = self._role_weight.get(role, 0.0) + weight
+                stats['kl'] += kl
         self.model.eval()
         return stats
 

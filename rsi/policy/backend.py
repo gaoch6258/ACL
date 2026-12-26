@@ -28,6 +28,50 @@ class Sample:
     truncated: bool
 
 
+def bounded_rollout(engine, prompts, params, lora, counter, check):
+    """Reserve all n children before admission, including not-yet-prefilled groups.
+    Release credit only on a confirmed finish. Never change n or split an RNG stream.
+    """
+    assert len(prompts) == len(params) and not engine.has_unfinished_requests()
+    results = [None] * len(params)
+    live = {}
+    i = 0
+    used = peak = refills = 0
+    while i < len(params) or live:
+        while i < len(params) and used + params[i].n <= 24:
+            name = str(next(counter))
+            n = params[i].n
+            assert 1 <= n <= 24 and name not in live
+            engine.add_request(name, prompts[i], params[i], lora_request=lora)
+            live[name] = (i, n)
+            used += n
+            peak = max(peak, used)
+            i += 1
+        if not live or not engine.has_unfinished_requests():
+            raise RuntimeError("rollout lost pending requests")
+        for out in engine.step():
+            j, old = live[out.request_id]
+            if out.finished:
+                assert len(out.outputs) == params[j].n
+                results[j] = out
+                used -= old
+                del live[out.request_id]
+            elif i < len(params):
+                # Cumulative output can be partial during prefill.
+                done = sum(c.finish_reason is not None for c in out.outputs)
+                now = params[j].n - done
+                assert 0 <= now <= old
+                used -= old - now
+                live[out.request_id] = (j, now)
+        assert 0 <= used <= 24
+        if i < len(params) and used + params[i].n <= 24:
+            refills += int(used > 0)
+            check()
+    check()
+    assert not engine.has_unfinished_requests() and used == 0 and all(x is not None for x in results)
+    return results, peak, refills
+
+
 class Backend:
     def generate(self, requests: Sequence[Request]) -> list[list[Sample]]:
         raise NotImplementedError
@@ -82,6 +126,8 @@ class VLLMBackend(Backend):
         # Only token ids and finish reasons are consumed. Policy.decode handles
         # text once, after generation. Direct has no textual stop conditions.
         self.token_only = os.getenv("RSI_TOKEN_ONLY") == "1"
+        self.omega_stream = False
+        self.stream_stats = []
 
     def check_preemption(self):
         if self.scheduler.num_cumulative_preemption != 0:
@@ -96,10 +142,18 @@ class VLLMBackend(Backend):
         from vllm import SamplingParams
         from vllm.inputs import TokensPrompt
         self.calls += 1
+        stream = self.native and self.omega_stream and requests and all(
+            r.n == 8 and r.max_tokens == 2048 and not r.greedy and r.allowed_ids is None
+            for r in requests)
+        # The C matrices are still three logical calls of 16, each with its original seeds.
+        combined = stream and len(requests) == 48
         prompts, params = [], []
         for i, r in enumerate(requests):
+            if combined and i in (16, 32):
+                self.calls += 1
+            index = i % 16 if combined else i
             kw = dict(n=r.n, max_tokens=r.max_tokens, stop_token_ids=self.eos_ids, skip_special_tokens=False,
-                      seed=r.sample_seed if r.sample_seed is not None else hash((self.seed, self.calls, i)) & 0x7fffffff)
+                      seed=r.sample_seed if r.sample_seed is not None else hash((self.seed, self.calls, index)) & 0x7fffffff)
             if r.answer_stop:
                 kw.update(stop=["</answer>"],include_stop_str_in_output=True)
             elif self.token_only:
@@ -118,6 +172,19 @@ class VLLMBackend(Backend):
         else:
             spans = [(0,len(prompts))]
         outs=[]
+        if stream:
+            import time
+            from vllm.sampling_params import RequestOutputKind
+            assert self.token_only and len(requests) in (12,48)
+            start_time = time.monotonic()
+            for p in params:
+                p.output_kind = RequestOutputKind.CUMULATIVE
+            outs, peak, refills = bounded_rollout(self.llm.llm_engine, prompts, params,
+                self.lora, self.llm.request_counter, self.check_preemption)
+            self.stream_stats.append(dict(groups=len(outs), peak=peak, refills=refills,
+                tokens=sum(len(c.token_ids) for x in outs for c in x.outputs),
+                sec=time.monotonic()-start_time))
+            spans = []
         for start,end in spans:
             outs.extend(self.llm.generate(prompts[start:end], params[start:end], lora_request=self.lora, use_tqdm=False))
             if self.native:
