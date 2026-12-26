@@ -2,7 +2,7 @@
 # GPU (nvidia-smi index) BENCH RUN_ROOT ARM. For noncontiguous CUDA ordinals set INA_DEVICE.
 set -euo pipefail
 umask 077
-[[ $# == 4 && $1 =~ ^[0-9]+$ && $3 == /* && $4 =~ ^(V[1-7]|E[1-6]|O[1-7]|H[0-5])$ ]]
+[[ $# == 4 && $1 =~ ^[0-9]+$ && $3 == /* && $4 =~ ^(V[1-7]|E[1-6]|O[1-7]|H[0-5]|H0F)$ ]]
 gpu=$1 bench=$2 arm=$4
 case "$bench" in crux|omega6) ;; knights|erdos) [[ $arm != V7 ]];; *) exit 2;; esac
 cd "$(dirname "$0")"
@@ -13,6 +13,17 @@ size=4
 if [[ $arm == O* ]]; then
     [[ $bench == omega6 ]]
     case "$arm" in O1|O2|O5) size=8;; esac
+fi
+trial_end=3
+if [[ $arm == H0F ]]; then [[ $bench == erdos ]]; fi
+if [[ $bench == erdos && $arm == H* ]]; then
+    [[ $arm =~ ^(H0F|H0|H1|H5)$ && -z ${INA_H_WARM:-} && -z ${INA_H_FORK_ROUND:-} ]]
+    trial_end=10
+    export INA_ERDOS_40G=1
+    export TMPDIR="$RSI_NODE_CACHE/tmp"
+    mkdir -p "$TMPDIR"
+else
+    unset INA_ERDOS_40G
 fi
 export INA_MODEL="$RSI_NODE_CACHE/models/Qwen3-${size}B-Base"
 [[ -s "$INA_MODEL/model.safetensors.index.json" && -x "$NATIVE_ENV/bin/python" ]]
@@ -55,7 +66,7 @@ else
             run trial 1
             grep -qx round-000001.pt "$home/trial/ckpt/LATEST"
         fi
-        run trial 3
+        run trial "$trial_end"
     fi
     stage=validation
     phase "$stage"

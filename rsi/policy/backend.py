@@ -99,6 +99,10 @@ class VLLMBackend(Backend):
         if self.native:
             assert not prefix_caching and max_model_len == 4096 and dtype=="bfloat16"
             extra.update(max_num_seqs=24, tensor_parallel_size=1)
+            if os.getenv("INA_ERDOS_40G")=="1":
+                # Reserve 6400 blocks (14.0625 GiB), more than 24 full contexts.
+                # Limit excess KV allocation so the co-resident learner has workspace.
+                extra.update(block_size=16,num_gpu_blocks_override=6400)
         self.llm = LLM(model=model, dtype=dtype, enable_lora=True, max_lora_rank=lora_rank, max_loras=int(os.getenv("RSI_MAX_LORAS","1")),
                        gpu_memory_utilization=gpu_memory_utilization, max_model_len=max_model_len,
                        enforce_eager=enforce_eager, enable_sleep_mode=sleep_mode, seed=seed,
@@ -143,7 +147,7 @@ class VLLMBackend(Backend):
         from vllm.inputs import TokensPrompt
         self.calls += 1
         stream = self.native and self.omega_stream and requests and all(
-            r.n == 8 and r.max_tokens == 2048 and not r.greedy and r.allowed_ids is None
+            r.n == 8 and r.max_tokens == getattr(self,"stream_tokens",2048) and not r.greedy and r.allowed_ids is None
             for r in requests)
         # The C matrices are still three logical calls of 16, each with its original seeds.
         combined = stream and len(requests) == 48

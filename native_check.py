@@ -40,7 +40,10 @@ def check(out,bench,arm):
     assert load(out/"zero.json")
     cap=load(out/"capacity.json")
     assert cap["max_num_seqs"]==24 and cap["blocks"]*.98>=cap["required"]
-    rows=[load(out/"rounds"/f"round-{n:06d}.json") for n in range(1,4)]
+    graph_h=bench=="erdos" and arm.startswith("H")
+    rounds=10 if graph_h else 3
+    groups=60*rounds
+    rows=[load(out/"rounds"/f"round-{n:06d}.json") for n in range(1,rounds+1)]
     roles=set()
     for i,row in enumerate(rows,1):
         assert row["questions"]==60*i and row["solver_samples"]==480 and row["arm"]==arm
@@ -90,20 +93,34 @@ def check(out,bench,arm):
         assert any(a.get("paired",0)>0 for a in c),"no mixed transfer pairs"
         assert any(t.get("paired") and abs(t["future"])>0 for row in rows for b in row["sets"] for t in b["items"])
     evaluations=[json.loads(x) for x in (out/"evals.jsonl").read_text().splitlines()]
-    assert [x["questions"] for x in evaluations]==[0,180]
+    assert [x["questions"] for x in evaluations]==[0,groups]
     assert all(x["eval_preemptions"]==0 and x["eval_max_seqs"]==24 for x in evaluations)
     assert set(evaluations[-1]["agents"])==set("C" if meta["special"] else "ABC")
     total=sum(row["ranks"][0]["sec"] for row in rows)
-    qph=180*3600/total
+    qph=groups*3600/total
     # A cold-start lower bound. Include all proposal retries, probes and optimization.
     floor=dict(crux=360,knights=480,erdos=360,omega6=240)[bench]
     extra={}
     if arm.startswith("H"):
-        from higher import active,sampling
+        from higher import active,sampling,NO_DELAY,FEEDBACK
         assert meta["sampling"]==sampling(bench)
-        if bench=='omega6':
+        if graph_h:
+            from field_budget import BANDS
+            assert meta['trial_groups']==groups and meta['sampling']=='E3'
+            assert cap['blocks']==meta['kv_blocks']==6400 and cap['max_model_len']==4096
+            assert all(x['agents']['C']['total']==32 for x in evaluations)
+            assert all(r['cuda_peak_allocated']>0 and r['cuda_peak_reserved']>0 for r in rows)
+            assert [tuple(r['band']) for r in rows]==list(BANDS['erdos'])+[BANDS['erdos'][0]]
+            assert all(not ch.get('feedback_cells') for ch in c[:9])
+            assert c[9].get('feedback_cells',0)==(48 if arm in FEEDBACK else 0)
+            if arm in FEEDBACK:assert c[9]['feedback_source_round']==1
+            if arm not in NO_DELAY:
+                assert any(t['adv'] and not t['copy'] for r in rows for b in r['sets']
+                           if b['role']=='inspire' for t in b['items'])
+        if bench=='omega6' or graph_h:
             assert meta['h_start']==0 and 'fork' not in meta and meta['rollout']=='bounded-u24'
-            for x in evaluations:check_omega_scores(x['agents']['C'])
+            if not graph_h:
+                for x in evaluations:check_omega_scores(x['agents']['C'])
             for row in rows:
                 assert [v['groups'] for v in row['stream']]==[12,48]
                 assert all(v['peak']==24 and v['tokens']>0 and v['sec']>0 for v in row['stream'])
@@ -118,15 +135,15 @@ def check(out,bench,arm):
                 assert (not u.get('frozen',False))==mask[j]
                 if not mask[j]:assert u['norm']==0 and str(j) in row['h_frozen']
             assert len([b for b in row['sets'] if b['role']=='inspire'])==3
-            if arm=='H0':
+            if arm in NO_DELAY:
                 assert all(t['adv']==(-0.5 if t['copy'] else 0.) for b in row['sets'] if b['role']=='inspire' for t in b['items'])
             if arm=='H4': assert math.isfinite(updates[1]['local']['stage_kl'])
-            if arm=='H5' and i==3: assert ch['feedback_cells']==48 and ch['feedback_source_round']==1
+            if not graph_h and arm=='H5' and i==3: assert ch['feedback_cells']==48 and ch['feedback_source_round']==1
             if meta['sampling']=='E3':
                 assert ch['vd_samples']>0 and ch['vd_calls']>0
                 assert len({v for k,v in ch.items() if k.startswith("vd_mask_")})==4
             edits+=ch['h_json_edits']
-        if meta['sampling']=='E3':assert edits>=15, ('too few nonfallback edits',edits)
+        if meta['sampling']=='E3':assert edits>=5*rounds, ('too few nonfallback edits',edits)
         assert sum(ch['h_complete_mixed'] for ch in c)>0
         extra=dict(mode=meta['sampling'],json_edits=edits,zero=load(out/'zero.json'))
     if arm.startswith("O"):
@@ -146,9 +163,12 @@ def check(out,bench,arm):
                 assert ch["edits_masked"]==ch["edits_draws"]==96
         assert refills>0
         extra=dict(trial_meta=digest(meta),refills=refills)
+    if graph_h:
+        extra.update(groups=groups,sources=meta['sources'],feedback=c[-1].get('feedback_cells',0),
+                     peak_bytes=max(r['cuda_peak_reserved'] for r in rows))
     print("INA_THROUGHPUT",qph,floor,flush=True)
     assert math.isfinite(qph) and qph>=floor,(qph,floor)
-    digest=verify(out,3)
+    digest=verify(out,rounds)
     return dict(arm=arm,bench=bench,roles=sorted(roles),trial_qph=qph,min_qph=floor,
                 trial_sha256=digest,capacity=cap,preemptions=0,**extra)
 

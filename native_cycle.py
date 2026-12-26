@@ -32,7 +32,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
     assert comm.world == 1 and remaining >= 60
     bands = BANDS[e.name]
     band = bands[(r-1)%len(bands)]
-    if trial and r==3 and (arm in ("V1","H5") or (arm in higher.ARMS and e.name=="omega6")):
+    if trial and e.name!="erdos" and r==3 and (arm in ("V1","H5") or (arm in higher.ARMS and e.name=="omega6")):
         band=bands[0]  # exercise inherited parent on a resumed process
     aux=random.Random(f"seven-17-{r}")
     probe_round=arm=="V7" and (r>=2 if trial else
@@ -46,7 +46,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
     channels,reasons = Counter(), Counter()
     seen,records = [],[]
     samples = [[] for _ in AG]
-    feedback=getattr(memory,"h_feedback",{}).get(topic) if arm=="H5" else None
+    feedback=getattr(memory,"h_feedback",{}).get(topic) if arm in higher.FEEDBACK else None
     def batch(i,slot,prior=(),draft=None):
         refs = hist[slot]
         anchors = [dict(obj=x["obj"],sig=signature(e.name,x["obj"])) for x in refs] + list(prior)
@@ -239,7 +239,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             scale=math.sqrt(getattr(memory,"future_ms",0.25)+1e-6)
             live=max(ds)-min(ds)>1e-9
             adv=[(-0.5 if t["copy"] else (d/scale if live else 0.)) for t,d in zip(items,ds)]
-            if arm=="H0":
+            if arm in higher.NO_DELAY:
                 adv=[-0.5 if t["copy"] else 0. for t in items]
             adv.extend([-1.]*len(errors))
         elif arm in ("E6","O6"):

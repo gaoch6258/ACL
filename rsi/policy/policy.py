@@ -36,7 +36,7 @@ class Policy:
         self.tokenizer = tokenizer or (info.tokenizer if info else None)
         self.backend = backend
         self.version = 0
-        self._dir = Path(tempfile.mkdtemp(prefix='rsi-lora-', dir='/dev/shm' if os.path.isdir('/dev/shm') else None))
+        self._dir = Path(tempfile.mkdtemp(prefix='rsi-lora-', dir='/dev/shm' if os.path.isdir('/dev/shm') and os.getenv('INA_ERDOS_40G')!='1' else None))
         if backend is None:
             if cfg.backend == 'vllm':
                 from rsi.policy.backend import VLLMBackend

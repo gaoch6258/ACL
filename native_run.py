@@ -140,6 +140,8 @@ def main():
     assert bench in tasks.SIZES
     arm=os.environ["INA_ARM"]
     import omega_edits as oe
+    graph_h=bench=="erdos" and arm.startswith("H")
+    assert graph_h==(os.getenv("INA_ERDOS_40G")=="1")
     large=arm in oe.LARGE
     if arm in oe.ARMS:
         assert bench=="omega6"
@@ -163,12 +165,13 @@ def main():
             "policy.model=" + str(Path(os.environ["INA_MODEL"]).resolve()),
             "solve.probes=[]",
             "policy.updates_per_round=1",
-            "policy.train_token_budget=3072" if large else "policy.train_token_budget=4096",
+            "policy.train_token_budget=3072" if large or graph_h else "policy.train_token_budget=4096",
             "policy.dtype=bf16",
             "policy.sleep_between_phases=false",
+            "policy.gpu_memory_utilization=0.68" if graph_h else
             "policy.gpu_memory_utilization=0.50" if large else "policy.gpu_memory_utilization=0.44",
             "policy.prefix_caching=false",
-            "policy.gradient_checkpointing=true" if large else "policy.gradient_checkpointing=false",
+            "policy.gradient_checkpointing=true" if large or graph_h else "policy.gradient_checkpointing=false",
             "policy.lr=0.00001",
             f"run.question_budget={budget}",
             "run.seed=17",
@@ -192,9 +195,14 @@ def main():
     import explore, higher
     is_h=arm in higher.ARMS
     omega_h=is_h and bench=="omega6"
+    if graph_h:
+        test_sha=hashlib.sha256((Path(data)/"test.jsonl").read_bytes()).hexdigest()
+        assert test_sha=="4e4cba90d7d5fbb35bb6f3916a43a31363b134b04043fb09a274043fe0feb4e8"
+        assert env.solver_max_tokens==1024 and len(env.holdout("test"))==296
+        meta.update(erdos_sha256=test_sha,kv_blocks=6400,head_chunk=512)
     if is_h:
         higher.meta_update(meta,formal,out)
-        if formal and not omega_h: fork_state=higher.fork
+        if formal and not (omega_h or graph_h): fork_state=higher.fork
     if arm in oe.ARMS:
         meta.update(structural=arm in oe.EDIT,feedback=arm in oe.FEEDBACK,
                     valid_only=arm=="O6",concise=arm=="O7",trial_required=True,
@@ -221,8 +229,14 @@ def main():
         b.role_shares={ROLES[i]:1.} if special else dict(inspire=.25,problem=.25,answer=.50)
     if is_h:
         group[0].keep_zero_kl=True
+    if graph_h:
+        for actor in group:actor.HEAD_CHUNK=meta["head_chunk"]
+        torch.cuda.empty_cache()
     policy=BasePolicy(pc,seed=17,learner=group[0])
-    policy.backend.omega_stream = arm in oe.ARMS or omega_h
+    policy.backend.omega_stream = arm in oe.ARMS or omega_h or graph_h
+    if graph_h:
+        policy.backend.stream_tokens=1024
+        assert policy.backend.capacity["blocks"]==meta["kv_blocks"]
     policy.backend.eos_ids=[151645,151643]
     atomic(out/"capacity.json",policy.backend.capacity)
     mirror=LocalMirror(out,cache/"ckpt",3)
@@ -410,7 +424,8 @@ def main():
     if pending:
         assess()
     def pin_if_due():
-        if is_h and formal and not pending and (r in (300,500) or (r==0 if omega_h else r==higher.WARM and arm=="H0")):
+        if not (is_h and formal and not pending): return
+        if (r%100==0 if graph_h else (r in (300,500) or (r==0 if omega_h else r==higher.WARM and arm=="H0"))):
             mirror.flush()
             higher.pin(out,r,meta)
     pin_if_due()
@@ -418,6 +433,7 @@ def main():
         if any(comm.all_gather(stopping)):
             save()
             break
+        if graph_h: torch.cuda.reset_peak_memory_stats()
         tic = time.monotonic()
         args = (policy, env, comm, r + 1, router.select, budget - q)
         updates=[None]*3
@@ -445,11 +461,11 @@ def main():
             group[2].model.set_adapter(names[2])
             return progress_update(group[2],held,lambda:update(2,rows))
         samples,stats=cycle(*args,memory,arm,trial=not formal,progress=progress)
-        if arm in oe.ARMS or omega_h:
+        if arm in oe.ARMS or omega_h or graph_h:
             stats["stream"] = policy.backend.stream_stats
             policy.backend.stream_stats = []
             assert [x["groups"] for x in stats["stream"]]==[12,48]
-            if not omega_h: stats["edit_loss"]="choice"
+            if arm in oe.ARMS: stats["edit_loss"]="choice"
         stats["train_preemptions"]=policy.backend.check_preemption()
         n = stats["unique"]
         assert (
@@ -464,12 +480,18 @@ def main():
             if not active[i]:
                 updates[i]=dict(norm=0.,roles={},frozen=True,local={})
             elif updates[i] is None:update(i,samples[i])
+        if graph_h:
+            stats["cuda_peak_allocated"]=torch.cuda.max_memory_allocated()
+            stats["cuda_peak_reserved"]=torch.cuda.max_memory_reserved()
+            stats["cuda_free"]=torch.cuda.mem_get_info()[0]
+            if r==9 and arm in higher.FEEDBACK:
+                assert stats["channels"]["feedback_cells"]==48 and stats["channels"]["feedback_source_round"]==1
         if is_h:
             for i,digest in frozen.items():assert higher.state_digest(group[i])==digest
             stats["h_active"]=list(active)
             stats["h_frozen"]=frozen
             stats["h_D"]=sum(stats["future"])/12
-            start=0 if omega_h else higher.WARM
+            start=0 if graph_h or omega_h else higher.WARM
             stats["h_stage"]=((r-start)//20 if formal and r>=start else -1)
         stale = (
             stale + 1

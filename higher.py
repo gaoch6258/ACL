@@ -4,6 +4,10 @@ from pathlib import Path
 from rsi.train.local_ckpt import atomic, sha
 
 ARMS={f'H{i}':(True,False,True) for i in range(6)}
+ARMS['H0F']=ARMS['H0']
+ERDOS=('H0','H1','H5','H0F')
+NO_DELAY=('H0','H0F')
+FEEDBACK=('H5','H0F')
 BETA=0.02  # pilot value, per generated token, same objective units as the base KL
 WARM=int(os.environ.get('INA_H_FORK_ROUND','100'))
 assert 20<=WARM<=100
@@ -55,9 +59,13 @@ def warm():
 def meta_update(meta,formal,out):
     arm=meta['arm']
     bench=meta['config']['env']['name']
-    assert bench in ('crux','knights','omega6')
-    if bench=='omega6':
-        assert arm in ('H0','H1','H5')
+    assert bench in ('crux','knights','omega6','erdos')
+    if arm=='H0F':assert bench=='erdos'
+    if bench in ('omega6','erdos'):
+        assert arm in (ERDOS if bench=='erdos' else ('H0','H1','H5'))
+        if bench=='erdos':
+            assert sampling(bench)=='E3'
+            meta.update(delayed=arm not in NO_DELAY,student_feedback=arm in FEEDBACK,trial_groups=600)
         assert not any(os.environ.get(k) for k in ('INA_H_WARM','INA_H_FORK_ROUND'))
         meta.update(h_start=0,rollout='bounded-u24',trial_required=True)
     meta.update(h_protocol=1,sampling=sampling(bench),stage_beta=BETA if arm=='H4' else 0.)
@@ -65,7 +73,13 @@ def meta_update(meta,formal,out):
     gate=read(out.parent/'trial'/'PASS.json')
     assert gate['arm']==arm and gate['bench']==bench and gate['preemptions']==0
     assert gate['mode']==meta['sampling'] and gate['trial_qph']>=gate['min_qph']
-    if bench=='omega6':
+    if bench in ('omega6','erdos'):
+        if bench=='erdos':
+            assert gate['groups']==600 and gate['sources']==meta['sources']
+            trial=read(out.parent/'trial'/'config.json')
+            for k in ('versions','seeds','train_max_seqs','eval_max_seqs','erdos_sha256','kv_blocks','head_chunk'):
+                assert trial[k]==meta[k]
+            assert trial['config']['policy']==meta['config']['policy']
         assert gate['zero']==read(out.parent/'trial'/'zero.json')
         return
     if arm!='H0':
@@ -108,7 +122,7 @@ def pin(out,r,meta,*,snapshot=None):
     assert sha(p)==digest
     report=dict(round=r,questions=r*60,sha256=digest,bench=meta['config']['env']['name'],
                 arm=meta['arm'],mode=meta['sampling'],zero=read(out.parent/'trial'/'zero.json'))
-    if r==WARM:
+    if r==WARM and report['bench']!='erdos':
         assert meta['arm']=='H0'
         bands={}
         for i in range(r-19,r+1):
