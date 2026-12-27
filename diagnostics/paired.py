@@ -58,11 +58,16 @@ class PositionNoise:
         self.seed=seed
         self.temperature=temperature
 
+    def position_seed(self,offset):
+        assert 0<=offset<4096
+        # One disjoint 4096-token range per request in the CUDA seed space.
+        return (self.seed << 12) | offset
+
     def __call__(self,output_ids,scores):
         import torch
         assert len(output_ids)<4096
         gen=torch.Generator(device=scores.device)
-        gen.manual_seed(self.seed+len(output_ids)*65537)
+        gen.manual_seed(self.position_seed(len(output_ids)))
         exp=torch.empty_like(scores,dtype=torch.float32).exponential_(generator=gen)
         return scores.float().div(self.temperature).sub_(exp.clamp_min_(1.e-30).log_())
 

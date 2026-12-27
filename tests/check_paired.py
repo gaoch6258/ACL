@@ -86,6 +86,7 @@ def position_test():
     import torch
     logits=torch.tensor([-.7,0.,1.,float('-inf')])
     p=PositionNoise(1000011001,.8)
+    assert p.position_seed(4095)<PositionNoise(p.seed+1,.8).position_seed(0)
     first=p([],logits)
     assert torch.equal(first,p([],logits))
     assert not torch.equal(first,p([0],logits))
