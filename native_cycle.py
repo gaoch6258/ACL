@@ -48,7 +48,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
     channels,reasons = Counter(), Counter()
     seen,records = [],[]
     samples = [[] for _ in AG]
-    feedback=getattr(memory,"h_feedback",{}).get(topic) if arm in higher.FEEDBACK else None
+    feedback=getattr(memory,"h_feedback",{}).get(topic) if arm in higher.FEEDBACK or final else None
     def batch(i,slot,prior=(),draft=None):
         refs = hist[slot]
         anchors = [dict(obj=x["obj"],sig=signature(e.name,x["obj"])) for x in refs] + list(prior)
@@ -57,6 +57,10 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
         if draft is not None:
             b.update(width=1,draft=draft["obj"])
             anchors.append(draft)
+            if arm in ('F3P3','F3P4'):
+                b['f3']=arm
+                if arm=='F3P3':
+                    channels['transfer_cells' if prior else 'self_cells']+=1
             if feedback:
                 assert feedback['round']<r
                 b["feedback"]=higher.advice(feedback)
@@ -286,6 +290,15 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             assert all(controls[c]["solver"]==b["items"][c]["solver"] and
                        controls[c]["author"]==b["i"] for c in ids)
             x=first[k]["items"][l]
+            if arm=='F3P3':
+                # Count identical adoption opportunities for the inspired edit and its same-draft control.
+                from final_three import ops
+                for col in ids:
+                    new=ops(x['obj'])-ops(drafts[(k+1)%3]['items'][col]['obj'])
+                    if new:
+                        channels['transfer_eligible']+=1
+                        channels['transfer_adopted']+=int(bool(new & ops(b['items'][col]['obj'])))
+                        channels['self_adopted']+=int(bool(new & ops(controls[col]['obj'])))
             x["treated"]=mean([b["items"][c]["utility"] for c in ids])
             x["control"]=mean([controls[c]["utility"] for c in ids])
             x["future"]=x["treated"]-x["control"]

@@ -1,7 +1,9 @@
 """F2 and the matched no-delayed-credit control. Only prior training outcomes are retained."""
 import random
 
-ARMS = ('F2', 'F2ND')
+import final_three as f3
+
+ARMS = ('F2', 'F2ND') + f3.ARMS
 
 def remember(memory, topic, matrices, r):
     if not hasattr(memory, 'f2_cases'):
@@ -51,7 +53,7 @@ def check_early(meta, rows, evaluations):
     from field_budget import BANDS
     bench=meta['config']['env']['name']
     bands=BANDS[bench]
-    assert meta['delayed']==(meta['arm']=='F2')
+    assert meta['delayed']==(meta['arm']!='F2ND')
     assert len(evaluations)==1
     scores=evaluations[0]['agents']['C']
     if bench=='omega6':
@@ -61,7 +63,7 @@ def check_early(meta, rows, evaluations):
     signals=0
     for i,row in enumerate(rows,1):
         ch=row['channels']
-        assert row['h_active']==[True]*3 and row['cuda_peak_allocated']>0
+        assert row['h_active']==list(f3.active(meta['arm'],i)) and row['cuda_peak_allocated']>0
         band=bands[(i-1)%len(bands)]
         assert row['band']==(list(band) if isinstance(band,tuple) else band)
         assert [x['groups'] for x in row['stream']]==[12,48]

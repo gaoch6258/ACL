@@ -1,5 +1,6 @@
 """Read only evidence from this work directory. Never accept an old launch stamp."""
 from pathlib import Path
+import final_two, final_three as f3
 import json,sys,os,math,hashlib
 from rsi.train.local_ckpt import latest,sha
 
@@ -30,7 +31,7 @@ def check(out,bench,arm,*,inline_round=None):
     assert meta["arm"]==arm and cfg["env"]["name"]==bench
     inline=inline_round is not None
     if inline:
-        assert out.name=='formal' and (arm in ('F2','F2ND') or (bench=='erdos' and arm in ('H0','H0F','H1','H5')))
+        assert out.name=='formal' and (arm in final_two.ARMS or (bench=='erdos' and arm in ('H0','H0F','H1','H5')))
         assert inline_round in (3,10) and meta['acceptance_rounds']==[3,10] and not meta['trial_required']
     assert cfg["run"]["eval_limit"]==(0 if inline else 32) and cfg["policy"]["prefix_caching"] is False
     for f,digest in meta["sources"].items():
@@ -105,10 +106,13 @@ def check(out,bench,arm,*,inline_round=None):
     # A cold-start lower bound. Include all proposal retries, probes and optimization.
     floor=dict(crux=360,knights=480,erdos=360,omega6=240)[bench]
     extra={}
-    if arm in ('F2','F2ND'):
+    if arm in final_two.ARMS:
         from final_two import check_early
         assert inline and meta['size'] in (4,8)
         extra.update(check_early(meta,rows,evaluations))
+        if arm in f3.ARMS:
+            assert f3.config(arm,bench,meta['size'])==meta['f3']
+            extra.update(f3.check(rows,arm))
         if meta['size']==8:
             floor=dict(crux=250,knights=320,erdos=240,omega6=160)[bench]
     if arm.startswith("H"):

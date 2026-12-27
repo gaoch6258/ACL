@@ -3,6 +3,7 @@ from collections import Counter
 import json
 import omega_coverage as cov
 import omega_edits as oe
+import final_three as f3
 
 from field_env import make_root, build as validate
 from field_syntax import compact, normalize, language
@@ -35,6 +36,11 @@ def request(policy, b, root, numeric, n, slot=None, edit=False):
                     ' Write n and choose "edges":[[u,v],...], "paths":[[u,v,w,...]] for consecutive edges '
                     'or "cliques":[[u,v,w,...]] for all pairs. Design your own graph. No duplicate edges or loops. No solution.')
         prefix = root.meta["prefill"]
+    if b.get('f3')=='F3P3' and not numeric:
+        task=f3.transfer(b)+task
+    if b.get('graph_edit'):
+        task=f3.graph_prompt(b)
+        prefix='{"edits":['
     for detail in (3, 1, 0):
         evidence = []
         for x in b["prior"]:
@@ -99,6 +105,8 @@ def fill(policy, e, mode, band, agent, batches, reasons, stats, sampler="standar
             jobs = [(b, "open" if p0 else None) for b in jobs]
         if jobs[0][0].get("width") == 1:
             n = 2 if not numeric else 4 if attempt == 2 else 8
+        for b,_ in jobs:
+            b['graph_edit']=b.get('f3')=='F3P4' and attempt==0
         gens = [request(policy, b, root, numeric, n, slot, edit) for b, slot in jobs]
         import explore
         answers=explore.draws(policy,gens,sampler,mask_seed,numeric,stats)
@@ -120,7 +128,10 @@ def fill(policy, e, mode, band, agent, batches, reasons, stats, sampler="standar
                     continue
                 try:
                     prelude=None
-                    if edit:
+                    if b['graph_edit']:
+                        stats['graph_edit_draws']+=1
+                        data=f3.graph(b['draft'],json.loads('{"edits":['+text.strip()))
+                    elif edit:
                         data,prelude=oe.compile_edit(b["draft"],text)
                     else:
                         data = (cov.decode(band,slot,text) if numeric and p0 and slot!="open" else
@@ -192,8 +203,11 @@ def accept(b,t,seq,text,agent,e,p0,stats,channel,numeric,root):
     t.update(author=agent, seq=seq, copy=dup or any(z[2] for z in sim),
              valid=True, reference_similarity=max((z[1] for z in sim),default=0.0),
              attempt=attempt, neighbors=[], dup=dup)
-    if e.name=="erdos":
-        edit="parent" in (json.loads(root.meta["prefill"]+text.strip()) if not numeric else {})
+    if b.get('graph_edit'):
+        stats['graph_edit_accepted']+=1
+        stats['graph_edit_inspired' if b['prior'] else 'graph_edit_self']+=1
+    elif e.name=="erdos":
+        edit="parent"  in (json.loads(root.meta["prefill"]+text.strip()) if not numeric else {})
         stats["edited" if edit else "fresh"]+=1
         if edit:
             ref=b["prior"][json.loads(root.meta["prefill"]+text.strip())["parent"]]

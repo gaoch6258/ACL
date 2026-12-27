@@ -142,6 +142,7 @@ def main():
     import omega_edits as oe
     graph_h=bench=="erdos" and arm.startswith("H")
     assert graph_h==(os.getenv("INA_ERDOS_40G")=="1")
+    import final_three as f3
     from final_two import ARMS as finals
     final=arm in finals
     if final:
@@ -205,10 +206,11 @@ def main():
         assert env.solver_max_tokens==1024 and len(env.holdout("test"))==296
         meta.update(erdos_sha256=test_sha,kv_blocks=6400,head_chunk=512)
     if final:
-        meta.update(h_start=0,delayed=arm=='F2',student_feedback=True,
+        meta.update(h_start=0,delayed=arm!='F2ND',student_feedback=True,
                     trial_required=False,acceptance_rounds=[3,10],rollout='bounded-u24',
                     sampling='standard' if bench=='omega6' else 'E3',
                     structural=bench=='omega6',size=8 if large else 4,local_columns=2)
+        if arm in f3.ARMS:meta["f3"]=f3.config(arm,bench,meta["size"])
         if bench=='erdos':
             meta['erdos_sha256']=hashlib.sha256((Path(data)/'test.jsonl').read_bytes()).hexdigest()
             assert meta['erdos_sha256']=='4e4cba90d7d5fbb35bb6f3916a43a31363b134b04043fb09a274043fe0feb4e8'
@@ -292,6 +294,9 @@ def main():
         if arm=="H4" and resume:
             stage_ref=state.get("stage_ref")
             assert higher.boundary(r,formal) or stage_ref is not None
+        if arm=='F3P2' and resume:
+            stage_ref=state['stage_ref']
+            assert r%f3.CYCLE<=f3.OPEN or stage_ref is not None
         del state
     else:
         random.seed(17 + comm.rank)
@@ -354,7 +359,7 @@ def main():
             ]
             state = dict(meta=meta,actors=data,memory=memory,stale=stale,
                          rng=rng,round=r,questions=q,version=r,evals=history,pending=pending,digests=dig)
-            if arm=="H4":state['stage_ref']=stage_ref
+            if arm in ('H4','F3P2'):state['stage_ref']=stage_ref
             mirror.save(name,state)
             print("INA_SAVE", r, q, [z["calls"] for z in rng], pending, flush=True)
         comm.barrier()
@@ -471,13 +476,17 @@ def main():
         args = (policy, env, comm, r + 1, router.select, budget - q)
         updates=[None]*3
         active=higher.active(arm,r+1,not formal) if is_h else (True,True,True)
+        if arm in f3.ARMS:
+            active=f3.active(arm,r+1)
+            if arm=='F3P2':
+                stage_ref=f3.prepare(group[1],r,stage_ref)
         if arm=="H4":
             if higher.boundary(r,formal): stage_ref=group[1].adapter_state()
             assert stage_ref is not None
             if higher.boundary(r,formal) or not hasattr(group[1],"stage_anchor"):
                 group[1].stage_anchor={k:v.to("cuda") for k,v in stage_ref.items()}
             group[1].stage_beta=higher.BETA
-        frozen={i:higher.state_digest(b) for i,b in enumerate(group) if not active[i] and not formal}
+        frozen={i:higher.state_digest(b) for i,b in enumerate(group) if not active[i] and (not formal or (arm=='F3P1' and r%f3.CYCLE in (f3.OPEN,f3.CYCLE-1)))}
         def update(i,rows):
             assert updates[i] is None
             b=group[i]
@@ -526,6 +535,11 @@ def main():
             stats["h_D"]=sum(stats["future"])/12
             start=0 if graph_h or omega_h or final else higher.WARM
             stats["h_stage"]=((r-start)//20 if formal and r>=start else -1)
+        if arm in f3.ARMS:
+            stats["h_stage"]=r//f3.CYCLE if arm in f3.ARMS[:2] else -1
+            stats["b_stage_beta"]=getattr(group[1],'stage_beta',0.)
+            if arm=='F3P2':
+                assert ('stage_kl' in updates[1]['local'])==(r%f3.CYCLE>=f3.OPEN)
         stale = (
             stale + 1
             if not any(b["norm"] for b in updates) or not stats["mixed"]

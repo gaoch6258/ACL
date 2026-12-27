@@ -120,7 +120,7 @@ def pin(out,r,meta,*,snapshot=None):
     assert sha(p)==digest
     report=dict(round=r,questions=r*60,sha256=digest,bench=meta['config']['env']['name'],
                 arm=meta['arm'],mode=meta['sampling'],zero=read((out if meta.get('acceptance_rounds') else out.parent/'trial')/'zero.json'))
-    if r==WARM and report['bench']!='erdos' and meta['arm'] not in ('F2','F2ND'):
+    if r==WARM and report['bench']!='erdos' and not meta['arm'].startswith(('F2','F3P')):
         assert meta['arm']=='H0'
         bands={}
         for i in range(r-19,r+1):
@@ -143,5 +143,5 @@ def state_digest(b):
     for k,p in sorted(b.params.items()):
         h.update(k.encode())
         for v in (p,*b.opt.state.get(p,{}).values()):
-            h.update(v.detach().cpu().numpy().tobytes() if torch.is_tensor(v) else str(v).encode())
+            h.update(v.detach().cpu().reshape(-1).view(torch.uint8).numpy().tobytes() if torch.is_tensor(v) else str(v).encode())
     return h.hexdigest()
