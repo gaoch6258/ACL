@@ -49,3 +49,16 @@ def compare_test():
     print('paired comparison and drift rejection passed')
 
 if __name__=='__main__':compare_test()
+
+def drift_test():
+    from diagnostics.paired import verify_replay
+    base=dict(audit=[('C5',321,'prompt-hash','out-hash')],stats=dict(q=3))
+    import json
+    verify_replay(base,json.loads(json.dumps(base)))
+    for changed,reason in [(dict(base,stats=dict(q=4)),'root.stats.q'),
+                           (dict(base,audit=[('C5',321,'prompt-hash','other')]),'drift=output')]:
+        try:verify_replay(base,changed)
+        except AssertionError as exc: assert reason in str(exc)
+        else:raise AssertionError('replay drift ignored')
+
+if __name__=='__main__':drift_test()

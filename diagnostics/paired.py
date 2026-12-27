@@ -22,6 +22,31 @@ def digest(obj):
     return hashlib.sha256(json.dumps(obj,sort_keys=True,separators=(',',':')).encode()).hexdigest()
 
 
+def verify_replay(first, second):
+    """Keep strict equality, locate drift without printing samples or prompts."""
+    if digest(first)==digest(second):
+        return
+    def diff(x,y,path):
+        if isinstance(x,dict) and isinstance(y,dict):
+            for k in x:
+                if k not in y or digest(x[k])!=digest(y[k]):
+                    # Never log keys drawn from generated text.
+                    label=k if k.isidentifier() and len(k)<32 and path!='root.stats.reasons' else 'entry'
+                    return diff(x[k],y.get(k),path+'.'+label)
+        if isinstance(x,(list,tuple)) and isinstance(y,(list,tuple)):
+            for i,(a,b) in enumerate(zip(x,y)):
+                if digest(a)!=digest(b):
+                    return diff(a,b,f'{path}[{i}]')
+        return path
+    changed=[k for k in first if k not in second or digest(first[k])!=digest(second[k])]
+    stage='none'
+    for a,b in zip(first.get('audit',[]),second.get('audit',[])):
+        if a!=b:
+            stage=f"{a[0]} seed={a[1]} drift="+('input' if a[:3]!=b[:3] else 'output')
+            break
+    raise AssertionError(f"non-reproducible diagnostic: {changed} {diff(first,second,'root')} {stage}")
+
+
 class Captured(Exception):
     pass
 
@@ -35,6 +60,7 @@ def block(policy, env, comm, select, memory, r, early=None, capture=False):
     assert 100000 <= r < 200000
     origins=[]
     traces=[]
+    audit=[]
     stage = 0
     solves = 0
 
@@ -103,7 +129,19 @@ def block(policy, env, comm, select, memory, r, early=None, capture=False):
             solves+=1
         out=[None]*len(req)
         for indices in parts:
-            for i,ans in zip(indices,generate([req[i] for i in indices]),strict=True):
+            # Reset ancillary RNG streams per independently seeded request batch.
+            # No change to vLLM's per-prompt seeds, n, ordering or U24 budget.
+            batch=[req[i] for i in indices]
+            if getattr(policy.backend,'native',False):
+                import torch
+                import numpy as np
+                key=batch[0].sample_seed
+                random.seed(key)
+                np.random.seed(key)
+                torch.manual_seed(key)
+            for i,ans in zip(indices,generate(batch),strict=True):
+                audit.append((role+str(stage),req[i].sample_seed,digest(req[i].prompt),
+                              digest([[x[0],x[2]] for x in ans])))
                 out[i]=ans
                 traces.append(digest([req[i].sample_seed,req[i].prompt,[x[0] for x in ans]]))
                 tokens[role]+=sum(len(x[0]) for x in ans)
@@ -138,7 +176,7 @@ def block(policy, env, comm, select, memory, r, early=None, capture=False):
                         labels=origins[k],columns=by_origin)
         matrices.append(result)
     return dict(block=r,band=z['band'],matrices=matrices,control=digest([z['draft_only'],control]),
-                replay=digest(traces),tokens=dict(tokens),truncated=dict(cut),fallback=dict(filled),stats=z)
+                replay=digest(traces),audit=audit,tokens=dict(tokens),truncated=dict(cut),fallback=dict(filled),stats=z)
 
 
 def load_pin(directory):
@@ -216,12 +254,13 @@ def main(prefix,candidate,output):
             pol.backend.check_preemption()
             if r==100001:
                 replay=block(pol,e,comm,router.select,base['memory'],r,early=panel[r])
-                assert digest(result)==digest(replay),'non-reproducible diagnostic'
+                verify_replay(result,replay)
+                print('PAIRED_REPLAY_VERIFIED',r,len(result['audit']),flush=True)
                 pol.backend.check_preemption()
             if dest.exists():
                 old=json.loads(dest.read_text())
                 old.pop('seconds_including_replay')
-                assert digest(result)==digest(old)
+                verify_replay(result,old)
             else:
                 nr.atomic(dest,dict(result,seconds_including_replay=time.monotonic()-start))
         files[dest.name]=sha(dest)
