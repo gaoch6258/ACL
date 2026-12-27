@@ -1,7 +1,7 @@
 """F2 and the matched no-delayed-credit control. Only prior training outcomes are retained."""
 import random
 
-ARMS = ('F2', 'F2ND')
+ARMS = ('F2', 'F2ND', 'F2FB', 'F2NDFB')
 
 def remember(memory, topic, matrices, r):
     if not hasattr(memory, 'f2_cases'):
@@ -51,7 +51,7 @@ def check_early(meta, rows, evaluations):
     from field_budget import BANDS
     bench=meta['config']['env']['name']
     bands=BANDS[bench]
-    assert meta['delayed']==(meta['arm']=='F2')
+    assert meta['delayed']==(meta['arm'] in ('F2','F2FB'))
     assert len(evaluations)==1
     scores=evaluations[0]['agents']['C']
     if bench=='omega6':

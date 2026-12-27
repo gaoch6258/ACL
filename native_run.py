@@ -141,6 +141,10 @@ def main():
     arm=os.environ["INA_ARM"]
     import omega_edits as oe
     graph_h=bench=="erdos" and arm.startswith("H")
+    import freeze_branch as fb
+    branch=arm in fb.PARENTS
+    independent=arm=="F2FB" and bench=="erdos"
+    graph_h=graph_h or independent
     assert graph_h==(os.getenv("INA_ERDOS_40G")=="1")
     from final_two import ARMS as finals
     final=arm in finals
@@ -205,13 +209,16 @@ def main():
         assert env.solver_max_tokens==1024 and len(env.holdout("test"))==296
         meta.update(erdos_sha256=test_sha,kv_blocks=6400,head_chunk=512)
     if final:
-        meta.update(h_start=0,delayed=arm=='F2',student_feedback=True,
+        meta.update(h_start=0,delayed=arm in ("F2","F2FB"),student_feedback=True,
                     trial_required=False,acceptance_rounds=[3,10],rollout='bounded-u24',
                     sampling='standard' if bench=='omega6' else 'E3',
                     structural=bench=='omega6',size=8 if large else 4,local_columns=2)
         if bench=='erdos':
             meta['erdos_sha256']=hashlib.sha256((Path(data)/'test.jsonl').read_bytes()).hexdigest()
             assert meta['erdos_sha256']=='4e4cba90d7d5fbb35bb6f3916a43a31363b134b04043fb09a274043fe0feb4e8'
+    elif arm=='H2ND':
+        assert higher.WARM==40 and higher.sampling(bench)=='E3'
+        meta.update(h_protocol=1,sampling='E3',stage_beta=0.)
     elif is_h:
         higher.meta_update(meta,formal,out)
         if formal and not (omega_h or graph_h): fork_state=higher.fork
@@ -225,6 +232,14 @@ def main():
     if arm.startswith("E"):
         assert bench==("knights" if arm=="E6" else "crux")
         meta.update(sampling=explore.sampling(arm),fork=fork_digest(arm) if formal else None)
+    if branch:
+        assert formal and not large and not os.environ.get('INA_H_WARM')
+        if independent:
+            assert not os.environ.get('INA_PARENT_PIN')
+            meta.update(freeze_after=100,acceptance_rounds=[3,10,103,110])
+        else:
+            fork_state=fb.load
+            parent_zero=fb.configure(meta,out)
     previous = None
     if comm.is_main:
         if (out / "config.json").exists():
@@ -314,7 +329,8 @@ def main():
     initial = check()
     if importing:
         assert initial==saved_digests
-        atomic(out/"fork.json",dict(round=r,questions=q,digests=initial,sha256=meta['fork'],source="H0" if is_h else "V6"))
+        if branch:atomic(out/"zero.json",parent_zero)
+        atomic(out/"fork.json",dict(round=r,questions=q,digests=initial,sha256=meta['fork'],source=meta.get("fork_arm","H0" if is_h else "V6")))
         atomic(out/"evals.jsonl","".join(json.dumps(x)+"\n" for x in history))
         print("INA_FORK",r,q,meta["fork"],flush=True)
     if resume:
@@ -442,7 +458,7 @@ def main():
             mirror.flush()
             higher.pin(out,r,meta)
     def validate_inline():
-        if not ((graph_h or final) and formal):return
+        if not ((graph_h or final or branch) and formal):return
         from native_check import check, verify
         for step in meta['acceptance_rounds']:
             if r<step:continue
@@ -453,13 +469,16 @@ def main():
                 continue
             assert r==step,'missing earlier acceptance record'
             mirror.flush()
-            status=check(out,bench,arm,inline_round=step)
+            if branch and step>meta['freeze_after']:
+                status=fb.check(out,meta,step)
+            else:
+                status=check(out,bench,arm,inline_round=step)
             status['included_in_budget']=True
             atomic(record,status)
             print('INA_ACCEPTED',r,q,status['trial_qph'],flush=True)
-        if r==1:
+        if r==1 or (branch and r==meta["freeze_after"]+1):
             mirror.flush()
-            verify(out,1)
+            verify(out,r)
     pin_if_due()
     validate_inline()
     while q < budget and (not limit or r < limit):
@@ -477,7 +496,7 @@ def main():
             if higher.boundary(r,formal) or not hasattr(group[1],"stage_anchor"):
                 group[1].stage_anchor={k:v.to("cuda") for k,v in stage_ref.items()}
             group[1].stage_beta=higher.BETA
-        frozen={i:higher.state_digest(b) for i,b in enumerate(group) if not active[i] and not formal}
+        frozen={i:higher.state_digest(b) for i,b in enumerate(group) if not active[i] and (not formal or branch)}
         def update(i,rows):
             assert updates[i] is None
             b=group[i]
@@ -584,13 +603,14 @@ def main():
             or halted
             or r == limit
             or (formal and r <= 6)
+            or (branch and r==meta["freeze_after"]+1)
             or r in meta.get("acceptance_rounds",[])
         ):
             save()
         if pending:
             assess()
         pin_if_due()
-        if r in (1,3,10):validate_inline()
+        if r in (1,3,10) or (branch and r-meta["freeze_after"] in (1,3,10)):validate_inline()
         if halted:
             break
     comm.barrier()
