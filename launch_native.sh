@@ -2,7 +2,7 @@
 # GPU (nvidia-smi index) BENCH RUN_ROOT ARM. For noncontiguous CUDA ordinals set INA_DEVICE.
 set -euo pipefail
 umask 077
-[[ $# == 4 && $1 =~ ^[0-9]+$ && $3 == /* && $4 =~ ^(V[1-7]|E[1-6]|O[1-7]|H[0-5]|H0F|F2|F2ND|F3P[1-4])$ ]]
+[[ $# == 4 && $1 =~ ^[0-9]+$ && $3 == /* && $4 =~ ^(V[1-7]|E[1-6]|O[1-7]|H[0-5]|H0F|F2|F2ND|F3)$ ]]
 gpu=$1 bench=$2 arm=$4
 case "$bench" in crux|omega6) ;; knights|erdos) [[ $arm != V7 ]];; *) exit 2;; esac
 cd "$(dirname "$0")"
@@ -10,10 +10,10 @@ mkdir -p "$3/logs"
 home=$(realpath "$3")
 export RSI_NODE_CACHE="${RSI_NODE_CACHE:-/tmp/gch-rsi-cache-$UID}"
 size=4
-if [[ $arm == F2* || $arm == F3P* ]]; then
+if [[ $arm == F2* || $arm == F3 ]]; then
     size=${INA_F_SIZE:?Specify 4 or 8}
     [[ $size == 4 || $size == 8 ]]
-    [[ $arm != F3P* || $size == 4 ]]
+    [[ $arm != F3 || $size == 4 ]]
     [[ $arm != F2ND || ( $size == 4 && ( $bench == knights || $bench == crux ) ) ]]
     [[ ${INA_TRIAL_ONLY:-0} == 0 && -z ${INA_H_WARM:-} && -z ${INA_H_FORK_ROUND:-} ]]
 fi
@@ -64,7 +64,7 @@ run(){
     echo "$pid" >"$home/train.pid"
     wait "$pid"
 }
-if [[ $arm == F2* || $arm == F3P* || ( $bench == erdos && $arm == H* && ${INA_TRIAL_ONLY:-0} == 0 ) ]]; then
+if [[ $arm == F2* || $arm == F3 || ( $bench == erdos && $arm == H* && ${INA_TRIAL_ONLY:-0} == 0 ) ]]; then
     # Keep every training group. Never silently initialize over a legacy prefix.
     if [[ -e $home/trial/ckpt/LATEST ]]; then
         echo 'Use the original release and the verified prefix bridge for existing runs.' >&2

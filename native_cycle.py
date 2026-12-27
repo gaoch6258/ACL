@@ -54,12 +54,14 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
         anchors = [dict(obj=x["obj"],sig=signature(e.name,x["obj"])) for x in refs] + list(prior)
         b = dict(i=i,prior=list(prior),refs=refs,anchors=anchors,items=[],errors=[],
                  goal=GAP_GOAL if gap and (not special or i==1) else GOAL)
+        if arm=='F3' and e.name=='knights':
+            b['name_seed']=180000+16*r+4*i+slot
         if draft is not None:
             b.update(width=1,draft=draft["obj"])
             anchors.append(draft)
-            if arm in ('F3P3','F3P4'):
-                b['f3']=arm
-                if arm=='F3P3':
+            if arm=='F3':
+                b['f3']=e.name
+                if e.name=='crux':
                     channels['transfer_cells' if prior else 'self_cells']+=1
             if feedback:
                 assert feedback['round']<r
@@ -208,6 +210,10 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             jobs=[batch(author,j,[] if permutation[row]==col else [x],draft)
                   for row,x in enumerate(source["items"])
                   for col,draft in enumerate(drafts[j]["items"])]
+            if arm=='F3' and e.name=='knights':
+                from final_three import name_seed
+                for index,job in enumerate(jobs):
+                    job['name_seed']=name_seed(r,k,index%4)
             if arm in ("V3","V5"):
                 for c,d in enumerate(drafts[j]["items"]):
                     choices=[v for h in hist[j] or [d] for v in seven.motifs(e.name,h["obj"])]
@@ -276,7 +282,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
                 samples[b["i"]].append(TrainSample(p,ids,z,1/len(adv),allowed,role))
         for (p,ids,allowed),z in zip([t["seq"] for t in items]+errors,adv,strict=True):
             samples[b["i"]].append(TrainSample(p,ids,z,1/len(adv),allowed,role))
-        fields="obj key hits complete_hits complete_mixed raw_q utility direct_hits solver truncated edit_code prelude_depth wrong copy dup reference_similarity adv future control treated col self_edit draft_key draft_source_round target line parent depth mask mask_result weights held gain before after paired q_future".split()
+        fields="obj key hits complete_hits complete_mixed raw_q utility direct_hits solver truncated edit_code prelude_depth wrong copy dup reference_similarity adv future control treated col self_edit draft_key draft_source_round target line parent depth mask mask_result weights held gain before after paired q_future name_seed".split()
         records.append(dict(chain=chain,row=row,role=role,author=b["i"],trained_rejects=len(errors),
                             items=[{k:t[k] for k in fields if k in t} for t in items]))
 
@@ -290,7 +296,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             assert all(controls[c]["solver"]==b["items"][c]["solver"] and
                        controls[c]["author"]==b["i"] for c in ids)
             x=first[k]["items"][l]
-            if arm=='F3P3':
+            if arm=='F3' and e.name=='crux':
                 # Count identical adoption opportunities for the inspired edit and its same-draft control.
                 from final_three import ops
                 for col in ids:

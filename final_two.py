@@ -63,7 +63,7 @@ def check_early(meta, rows, evaluations):
     signals=0
     for i,row in enumerate(rows,1):
         ch=row['channels']
-        assert row['h_active']==list(f3.active(meta['arm'],i)) and row['cuda_peak_allocated']>0
+        assert row['h_active']==[True]*3 and row['cuda_peak_allocated']>0
         band=bands[(i-1)%len(bands)]
         assert row['band']==(list(band) if isinstance(band,tuple) else band)
         assert [x['groups'] for x in row['stream']]==[12,48]

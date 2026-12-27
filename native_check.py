@@ -112,7 +112,7 @@ def check(out,bench,arm,*,inline_round=None):
         extra.update(check_early(meta,rows,evaluations))
         if arm in f3.ARMS:
             assert f3.config(arm,bench,meta['size'])==meta['f3']
-            extra.update(f3.check(rows,arm))
+            extra.update(f3.check(rows,bench))
         if meta['size']==8:
             floor=dict(crux=250,knights=320,erdos=240,omega6=160)[bench]
     if arm.startswith("H"):

@@ -120,7 +120,7 @@ def pin(out,r,meta,*,snapshot=None):
     assert sha(p)==digest
     report=dict(round=r,questions=r*60,sha256=digest,bench=meta['config']['env']['name'],
                 arm=meta['arm'],mode=meta['sampling'],zero=read((out if meta.get('acceptance_rounds') else out.parent/'trial')/'zero.json'))
-    if r==WARM and report['bench']!='erdos' and not meta['arm'].startswith(('F2','F3P')):
+    if r==WARM and report['bench']!='erdos' and not meta['arm'].startswith(('F2','F3')):
         assert meta['arm']=='H0'
         bands={}
         for i in range(r-19,r+1):

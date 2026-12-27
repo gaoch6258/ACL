@@ -294,7 +294,7 @@ def main():
         if arm=="H4" and resume:
             stage_ref=state.get("stage_ref")
             assert higher.boundary(r,formal) or stage_ref is not None
-        if arm=='F3P2' and resume:
+        if arm=='F3' and resume:
             stage_ref=state['stage_ref']
             assert r%f3.CYCLE<=f3.OPEN or stage_ref is not None
         del state
@@ -359,7 +359,7 @@ def main():
             ]
             state = dict(meta=meta,actors=data,memory=memory,stale=stale,
                          rng=rng,round=r,questions=q,version=r,evals=history,pending=pending,digests=dig)
-            if arm in ('H4','F3P2'):state['stage_ref']=stage_ref
+            if arm in ('H4','F3'):state['stage_ref']=stage_ref
             mirror.save(name,state)
             print("INA_SAVE", r, q, [z["calls"] for z in rng], pending, flush=True)
         comm.barrier()
@@ -477,16 +477,14 @@ def main():
         updates=[None]*3
         active=higher.active(arm,r+1,not formal) if is_h else (True,True,True)
         if arm in f3.ARMS:
-            active=f3.active(arm,r+1)
-            if arm=='F3P2':
-                stage_ref=f3.prepare(group[1],r,stage_ref)
+            stage_ref=f3.prepare(group[1],r,stage_ref)
         if arm=="H4":
             if higher.boundary(r,formal): stage_ref=group[1].adapter_state()
             assert stage_ref is not None
             if higher.boundary(r,formal) or not hasattr(group[1],"stage_anchor"):
                 group[1].stage_anchor={k:v.to("cuda") for k,v in stage_ref.items()}
             group[1].stage_beta=higher.BETA
-        frozen={i:higher.state_digest(b) for i,b in enumerate(group) if not active[i] and (not formal or (arm=='F3P1' and r%f3.CYCLE in (f3.OPEN,f3.CYCLE-1)))}
+        frozen={i:higher.state_digest(b) for i,b in enumerate(group) if not active[i] and not formal}
         def update(i,rows):
             assert updates[i] is None
             b=group[i]
@@ -536,10 +534,10 @@ def main():
             start=0 if graph_h or omega_h or final else higher.WARM
             stats["h_stage"]=((r-start)//20 if formal and r>=start else -1)
         if arm in f3.ARMS:
-            stats["h_stage"]=r//f3.CYCLE if arm in f3.ARMS[:2] else -1
+            stats["h_stage"]=r//f3.CYCLE
             stats["b_stage_beta"]=getattr(group[1],'stage_beta',0.)
-            if arm=='F3P2':
-                assert ('stage_kl' in updates[1]['local'])==(r%f3.CYCLE>=f3.OPEN)
+            b_local=updates[1]['local']
+            assert ('stage_kl' in b_local)==(r%f3.CYCLE>=f3.OPEN and b_local['tokens']>0)
         stale = (
             stale + 1
             if not any(b["norm"] for b in updates) or not stats["mixed"]
