@@ -62,3 +62,21 @@ def drift_test():
         else:raise AssertionError('replay drift ignored')
 
 if __name__=='__main__':drift_test()
+
+def check_children():
+    from diagnostics.paired import seeded_children
+    from rsi.policy.policy import Gen
+    batches=[]
+    def gen(req):
+        assert all(g.n==1 for g in req)
+        batches.append(len(req))
+        return [[(g.prompt,g.sample_seed)] for g in req]
+    gs=[Gen(str(i),n,32,sample_seed=1000011001+i*16) for i,n in enumerate([8,16,4,8])]
+    out=list(seeded_children(gen,gs))
+    assert batches==[24,12]
+    assert [len(a) for a in out]==[8,16,4,8]
+    assert len({s for group in out for _,s in group})==36
+    assert all(a[0]==(g.prompt,g.sample_seed) for a,g in zip(out,gs))
+    assert [list(seeded_children(gen,[g]))[0] for g in gs]==out
+
+if __name__=='__main__':check_children()
