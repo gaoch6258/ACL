@@ -80,3 +80,21 @@ def check_children():
     assert [list(seeded_children(gen,[g]))[0] for g in gs]==out
 
 if __name__=='__main__':check_children()
+
+def position_test():
+    from diagnostics.paired import PositionNoise
+    import torch
+    logits=torch.tensor([-.7,0.,1.,float('-inf')])
+    p=PositionNoise(1000011001,.8)
+    first=p([],logits)
+    assert torch.equal(first,p([],logits))
+    assert not torch.equal(first,p([0],logits))
+    assert not torch.equal(first,PositionNoise(1000011002,.8)([],logits))
+    draws=torch.tensor([PositionNoise(1000011001+i,.8)([],logits).argmax().item() for i in range(5000)])
+    assert torch.allclose(draws.bincount(minlength=4).float()/len(draws),(logits/.8).softmax(0),atol=.025)
+    print('position sampler replay, mask and distribution passed')
+
+if __name__=='__main__':
+    try:import torch
+    except ImportError:print('position test requires torch on target')
+    else:position_test()

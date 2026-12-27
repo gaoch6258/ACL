@@ -47,6 +47,61 @@ def verify_replay(first, second):
     raise AssertionError(f"non-reproducible diagnostic: {changed} {diff(first,second,'root')} {stage}")
 
 
+class PositionNoise:
+    """Native V0 logits processor for a diagnostic categorical draw.
+
+    logit / T - log(Exp(1)) has argmax distributed as softmax(logit/T).
+    A private generator per position makes request ordering irrelevant.
+    """
+    def __init__(self,seed,temperature):
+        assert 0 < seed < 2**31 and temperature>0
+        self.seed=seed
+        self.temperature=temperature
+
+    def __call__(self,output_ids,scores):
+        import torch
+        assert len(output_ids)<4096
+        gen=torch.Generator(device=scores.device)
+        gen.manual_seed(self.seed+len(output_ids)*65537)
+        exp=torch.empty_like(scores,dtype=torch.float32).exponential_(generator=gen)
+        return scores.float().div(self.temperature).sub_(exp.clamp_min_(1.e-30).log_())
+
+
+def position_draw(policy,gens):
+    """Greedy selection after deterministic Gumbel perturbation, not greedy answers."""
+    from vllm import SamplingParams
+    from vllm.inputs import TokensPrompt
+    engine=policy.backend
+    assert 0<len(gens)<=24
+    prompts=[]
+    params=[]
+    for g in gens:
+        assert g.n==1 and not g.greedy
+        prompt=list(policy.encode(g.prompt))
+        opts=dict(temperature=0.,seed=g.sample_seed,n=1,max_tokens=g.max_tokens,
+                  skip_special_tokens=False,stop_token_ids=list(engine.eos_ids),
+                  logits_processors=[PositionNoise(g.sample_seed,g.temperature)])
+        if g.prompt.endswith("<answer>\n(1)"):
+            opts.update(stop=["</answer>"],include_stop_str_in_output=True)
+        else:
+            opts.update(detokenize=False)
+        if g.choice is not None:
+            opts.update(allowed_token_ids=list(policy.allowed(g.choice)),
+                        min_tokens=g.choice.length,max_tokens=g.choice.length)
+        assert len(prompt)+opts['max_tokens']<=4096
+        params.append(SamplingParams(**opts))
+        prompts.append(TokensPrompt(prompt_token_ids=prompt))
+    engine.check_preemption()
+    outputs=engine.llm.generate(prompts,params,lora_request=engine.lora,use_tqdm=False)
+    engine.check_preemption()
+    for g,res in zip(gens,outputs,strict=True):
+        item,=res.outputs
+        ids=list(item.token_ids)
+        assert ids and (g.choice is None or (len(ids)==g.choice.length and
+                     all(t in policy.allowed(g.choice) for t in ids)))
+        yield [(ids,policy.decode(ids),item.finish_reason=='length')]
+
+
 def seeded_children(generate, batch):
     """Keep each logical draw in its own native vLLM RNG stream.
 
@@ -79,6 +134,8 @@ class Captured(Exception):
 def block(policy, env, comm, select, memory, r, early=None, capture=False, trace_sink=None):
     """Three matrices per block. Replay each with the very same frozen prefix memory."""
     generate = policy.generate
+    if getattr(policy.backend,"native",False):
+        generate=lambda gens: position_draw(policy,gens)
     request = prop.request
     edits, control, tokens, cut, filled = [], [], Counter(), Counter(), Counter()
     seed = 10000*r
@@ -269,6 +326,7 @@ def main(prefix,candidate,output):
         if r==100001:
             # Check generated tokens before spending the rest of the panel.
             _,again=capture_panel()
+            assert trace and again
             verify_replay(dict(audit=trace),dict(audit=again))
             print('EARLY_PANEL_VERIFIED',len(trace),flush=True)
         print('PANEL_READY',r,flush=True)
@@ -278,7 +336,7 @@ def main(prefix,candidate,output):
     group[0].load_state(new_a,None)
     router.publish(p0['round']+1)
     output.mkdir(parents=True,exist_ok=True)
-    meta=dict(sampling='native-single-child-v1',eager=True,prefix=p0['sha256'],arm=p1['arm'],stage=p1['round'],candidate=p1['sha256'],
+    meta=dict(sampling='native-position-gumbel-v1',eager=True,prefix=p0['sha256'],arm=p1['arm'],stage=p1['round'],candidate=p1['sha256'],
               bench=name,mode=p0['mode'],script=sha(Path(__file__)),device=torch.cuda.get_device_name(0))
     if (output/'meta.json').exists():
         assert json.loads((output/'meta.json').read_text())==meta
