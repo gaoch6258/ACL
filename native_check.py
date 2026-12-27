@@ -30,8 +30,8 @@ def check(out,bench,arm,*,inline_round=None):
     assert meta["arm"]==arm and cfg["env"]["name"]==bench
     inline=inline_round is not None
     if inline:
-        assert out.name=='formal' and (arm in ('F2','F2ND','F2FB') or (bench=='erdos' and arm in ('H0','H0F','H1','H5')))
-        assert inline_round in (3,10) and meta['acceptance_rounds']==([3,10,103,110] if arm=='F2FB' else [3,10]) and not meta['trial_required']
+        assert out.name=='formal' and (arm in ('F2','F2ND','F2FB','F2NDFB') or (bench=='erdos' and arm in ('H0','H0F','H1','H5')))
+        assert inline_round in (3,10) and meta['acceptance_rounds']==([3,10,103,110] if arm in ('F2FB','F2NDFB') else [3,10]) and not meta['trial_required']
     assert cfg["run"]["eval_limit"]==(0 if inline else 32) and cfg["policy"]["prefix_caching"] is False
     for f,digest in meta["sources"].items():
         # d49f2f3 trial: only the post-run validator changed. Keep every training source pinned.
@@ -105,7 +105,7 @@ def check(out,bench,arm,*,inline_round=None):
     # A cold-start lower bound. Include all proposal retries, probes and optimization.
     floor=dict(crux=360,knights=480,erdos=360,omega6=240)[bench]
     extra={}
-    if arm in ('F2','F2ND','F2FB'):
+    if arm in ('F2','F2ND','F2FB','F2NDFB'):
         from final_two import check_early
         assert inline and meta['size'] in (4,8)
         extra.update(check_early(meta,rows,evaluations))

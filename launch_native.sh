@@ -22,7 +22,7 @@ if [[ $arm == O* ]]; then
 fi
 trial_end=3
 if [[ $arm == H0F ]]; then [[ $bench == erdos ]]; fi
-if [[ $bench == erdos && $arm == F2FB ]]; then
+if [[ $bench == erdos && ( $arm == F2FB || $arm == F2NDFB ) ]]; then
     export INA_ERDOS_40G=1 TMPDIR="$RSI_NODE_CACHE/tmp"
     mkdir -p "$TMPDIR"
 elif [[ $bench == erdos && $arm == H* ]]; then

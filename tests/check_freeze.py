@@ -46,3 +46,6 @@ assert higher.active('F2FB',100)==(True,True,True)
 for b in ('crux','knights','erdos'):exercise(b,'F2FB',100)
 exercise('crux','F2NDFB',100)
 exercise('crux','H2ND',40)
+
+assert higher.active('F2NDFB',100)==(True,True,True)
+exercise('erdos','F2NDFB',100)

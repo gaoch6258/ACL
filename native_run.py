@@ -143,7 +143,7 @@ def main():
     graph_h=bench=="erdos" and arm.startswith("H")
     import freeze_branch as fb
     branch=arm in fb.PARENTS
-    independent=arm=="F2FB" and bench=="erdos"
+    independent=arm in ("F2FB","F2NDFB") and bench=="erdos"
     graph_h=graph_h or independent
     assert graph_h==(os.getenv("INA_ERDOS_40G")=="1")
     from final_two import ARMS as finals
