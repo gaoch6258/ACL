@@ -246,7 +246,11 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
         role="inspire" if row is None else "problem"
         for j,t in enumerate(items):
             t["neighbors"]=[(l,sims(e.name,t,v)[0]) for l,v in enumerate(items) if l!=j]
-        credit("A3",items)
+        if arm=='H1C' and row is not None:
+            from coverage_credit import weighted
+            weighted(memory,band,items)
+        else:
+            credit("A3",items)
         errors=b["errors"]
         if row is None:
             ds=[t["future"] for t in items]
@@ -272,7 +276,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
                 samples[b["i"]].append(TrainSample(p,ids,z,1/len(adv),allowed,role))
         for (p,ids,allowed),z in zip([t["seq"] for t in items]+errors,adv,strict=True):
             samples[b["i"]].append(TrainSample(p,ids,z,1/len(adv),allowed,role))
-        fields="obj key hits complete_hits complete_mixed raw_q utility direct_hits solver truncated edit_code prelude_depth wrong copy dup reference_similarity adv future control treated col self_edit draft_key draft_source_round target line parent depth mask mask_result weights held gain before after paired q_future".split()
+        fields="obj key hits coverage_prior coverage_q complete_hits complete_mixed raw_q utility direct_hits solver truncated edit_code prelude_depth wrong copy dup reference_similarity adv future control treated col self_edit draft_key draft_source_round target line parent depth mask mask_result weights held gain before after paired q_future".split()
         records.append(dict(chain=chain,row=row,role=role,author=b["i"],trained_rejects=len(errors),
                             items=[{k:t[k] for k in fields if k in t} for t in items]))
 
@@ -313,6 +317,9 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
         if not hasattr(memory,"h_feedback"):memory.h_feedback={}
         edits=[t for t in seen if t["solver"]==2]
         assert len(edits)==48
+        if arm=='H1C':
+            from coverage_credit import remember
+            remember(memory,band,edits)
         memory.h_feedback[topic]=higher.summary(edits,r)
         channels["h_json_edits"]=sum(t["attempt"]<2 for t in edits)
         channels["h_complete_mixed"]=sum(t["complete_mixed"] for t in edits)

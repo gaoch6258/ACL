@@ -216,9 +216,9 @@ def main():
         if bench=='erdos':
             meta['erdos_sha256']=hashlib.sha256((Path(data)/'test.jsonl').read_bytes()).hexdigest()
             assert meta['erdos_sha256']=='4e4cba90d7d5fbb35bb6f3916a43a31363b134b04043fb09a274043fe0feb4e8'
-    elif arm=='H2ND':
+    elif arm in ('H2ND','H1C'):
         assert higher.WARM==40 and higher.sampling(bench)=='E3'
-        meta.update(h_protocol=1,sampling='E3',stage_beta=0.)
+        meta.update(coverage_credit=arm=='H1C',h_protocol=1,sampling='E3',stage_beta=0.)
     elif is_h:
         higher.meta_update(meta,formal,out)
         if formal and not (omega_h or graph_h): fork_state=higher.fork

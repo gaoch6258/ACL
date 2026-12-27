@@ -4,7 +4,7 @@ from pathlib import Path
 from rsi.train.local_ckpt import atomic, sha
 
 ARMS={f'H{i}':(True,False,True) for i in range(6)}
-ARMS['H2ND']=ARMS['H0F']=ARMS['H0']
+ARMS['H1C']=ARMS['H2ND']=ARMS['H0F']=ARMS['H0']
 ERDOS=('H0','H1','H5','H0F')
 NO_DELAY=('H0','H0F','H2ND','F2ND','F2NDFB')
 FEEDBACK=('H5','H0F','F2','F2ND','F2FB','F2NDFB')

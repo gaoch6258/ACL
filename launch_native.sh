@@ -2,7 +2,7 @@
 # GPU (nvidia-smi index) BENCH RUN_ROOT ARM. For noncontiguous CUDA ordinals set INA_DEVICE.
 set -euo pipefail
 umask 077
-[[ $# == 4 && $1 =~ ^[0-9]+$ && $3 == /* && $4 =~ ^(V[1-7]|E[1-6]|O[1-7]|H[0-5]|H0F|H2ND|F2|F2ND|F2FB|F2NDFB)$ ]]
+[[ $# == 4 && $1 =~ ^[0-9]+$ && $3 == /* && $4 =~ ^(V[1-7]|E[1-6]|O[1-7]|H[0-5]|H0F|H1C|H2ND|F2|F2ND|F2FB|F2NDFB)$ ]]
 gpu=$1 bench=$2 arm=$4
 case "$bench" in crux|omega6) ;; knights|erdos) [[ $arm != V7 ]];; *) exit 2;; esac
 cd "$(dirname "$0")"
@@ -66,7 +66,7 @@ run(){
     echo "$pid" >"$home/train.pid"
     wait "$pid"
 }
-if [[ $arm == F2* || $arm == H2ND || ( $bench == erdos && $arm == H* && ${INA_TRIAL_ONLY:-0} == 0 ) ]]; then
+if [[ $arm == F2* || $arm == H2ND || $arm == H1C || ( $bench == erdos && $arm == H* && ${INA_TRIAL_ONLY:-0} == 0 ) ]]; then
     # Keep every training group. Never silently initialize over a legacy prefix.
     if [[ -e $home/trial/ckpt/LATEST ]]; then
         echo 'Use the original release and the verified prefix bridge for existing runs.' >&2
