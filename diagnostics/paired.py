@@ -1,5 +1,6 @@
 """Standalone fixed-partner evaluation. Never import this into a training process."""
 import copy
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -48,7 +49,7 @@ def verify_replay(first, second):
 
 
 class PositionNoise:
-    """Native V0 logits processor for a diagnostic categorical draw.
+    """Position-indexed logits processor for a diagnostic categorical draw.
 
     logit / T - log(Exp(1)) has argmax distributed as softmax(logit/T).
     A private generator per position makes request ordering irrelevant.
@@ -72,43 +73,86 @@ class PositionNoise:
         return scores.float().div(self.temperature).sub_(exp.clamp_min_(1.e-30).log_())
 
 
-def position_draw(policy,gens):
-    """Greedy selection after deterministic Gumbel perturbation, not greedy answers."""
-    from vllm import SamplingParams
-    from vllm.inputs import TokensPrompt
-    engine=policy.backend
+@contextmanager
+def reference_drop(policy,seed,channels):
+    """Apply the exact E3 token mask on the PEFT model's output head."""
+    import explore
+    import torch
+    tok=policy.tokenizer
+    keep=torch.rand(len(tok),generator=torch.Generator().manual_seed(seed)) < .85
+    keep[explore.protect(tok)]=True
+    assert getattr(policy,'blocked',None) is None
+    allow=torch.zeros(policy.learner._head.weight.shape[0],dtype=torch.bool)
+    k=min(len(allow),len(keep))
+    allow[:k]=keep[:k]
+    policy.blocked=(~allow).to(policy.learner._head.weight.device)
+    policy.mask_steps=0
+    try:
+        yield keep.tolist()
+    finally:
+        policy.blocked=None
+    assert policy.mask_steps>0
+    channels['vd_calls']+=policy.mask_steps
+    channels['vd_batches']+=1
+    channels['vd_mask_'+str(seed)]=int(hashlib.sha256(keep.numpy().tobytes()).hexdigest()[:12],16)
+
+
+def reference_draw(policy,gens):
+    """Offline reference only. Use the existing, frozen PEFT actors directly."""
+    import torch
+    from transformers import GenerationConfig
     assert 0<len(gens)<=24
-    prompts=[]
-    params=[]
-    for g in gens:
-        assert g.n==1 and not g.greedy
-        prompt=list(policy.encode(g.prompt))
-        opts=dict(temperature=0.,seed=g.sample_seed,n=1,max_tokens=g.max_tokens,
-                  skip_special_tokens=False,stop_token_ids=list(engine.eos_ids),
-                  logits_processors=[PositionNoise(g.sample_seed,g.temperature)])
-        if g.prompt.endswith("<answer>\n(1)"):
-            opts.update(stop=["</answer>"],include_stop_str_in_output=True)
-        else:
-            opts.update(detokenize=False)
-        if g.choice is not None:
-            opts.update(allowed_token_ids=list(policy.allowed(g.choice)),
-                        min_tokens=g.choice.length,max_tokens=g.choice.length)
-        assert len(prompt)+opts['max_tokens']<=4096
-        params.append(SamplingParams(**opts))
-        prompts.append(TokensPrompt(prompt_token_ids=prompt))
-    engine.check_preemption()
-    outputs=engine.llm.generate(prompts,params,lora_request=engine.lora,use_tqdm=False)
-    engine.check_preemption()
-    for g,res in zip(gens,outputs,strict=True):
-        item,=res.outputs
-        ids=list(item.token_ids)
-        assert ids and (g.choice is None or (len(ids)==g.choice.length and
-                     all(t in policy.allowed(g.choice) for t in ids)))
-        yield [(ids,policy.decode(ids),item.finish_reason=='length')]
+    tok=policy.tokenizer
+    model=policy.learner.model
+    eos=[151645,151643]
+    pad=tok.pad_token_id
+    tokens=[list(policy.encode(g.prompt)) for g in gens]
+    width=max(map(len,tokens))
+    cfg=gens[0]
+    stop=cfg.prompt.endswith("<answer>\n(1)")
+    assert all(g.n==1 and not g.greedy and g.max_tokens==cfg.max_tokens and
+               g.choice==cfg.choice and g.prompt.endswith("<answer>\n(1)")==stop
+               for g in gens)
+    limit=cfg.choice.length if cfg.choice else cfg.max_tokens
+    assert width+limit<=4096
+    ids=torch.tensor([[pad]*(width-len(x))+x for x in tokens],device='cuda')
+    mask=torch.tensor([[0]*(width-len(x))+[1]*len(x) for x in tokens],device='cuda')
+    allowed=policy.allowed(cfg.choice) if cfg.choice else None
+    streams=[PositionNoise(g.sample_seed,g.temperature) for g in gens]
+    def sample(input_ids,scores):
+        # Keep logits and the position-indexed random variates in float32.
+        steps=input_ids.shape[1]-width
+        out=torch.stack([stream(range(steps),row) for stream,row in zip(streams,scores,strict=True)])
+        if getattr(policy,'blocked',None) is not None:
+            out.masked_fill_(policy.blocked,-torch.inf)
+            policy.mask_steps+=1
+        if allowed:
+            small=out[:,allowed]
+            out.fill_(-torch.inf)
+            out[:,allowed]=small
+        return out
+    options=GenerationConfig(do_sample=False,num_beams=1,max_new_tokens=limit,
+        pad_token_id=pad,eos_token_id=eos,use_cache=True,
+        stop_strings=['</answer>'] if stop else None)
+    with torch.inference_mode():
+        y=model.generate(input_ids=ids,attention_mask=mask,generation_config=options,
+                         logits_processor=[sample],**({'tokenizer':tok} if stop else {}))
+    for seq in y[:,width:].tolist():
+        trimmed=[]
+        for t in seq:
+            if t==pad and t not in eos:
+                break
+            trimmed.append(t)
+            if t in eos:
+                break
+        text=policy.decode(trimmed)
+        done=(trimmed and trimmed[-1] in eos) or (stop and '</answer>' in text)
+        assert trimmed and (not allowed or (len(trimmed)==limit and all(t in allowed for t in trimmed)))
+        yield [(trimmed,text,not done and len(trimmed)==limit)]
 
 
 def seeded_children(generate, batch):
-    """Keep each logical draw in its own native vLLM RNG stream.
+    """Keep each logical draw in its own native RNG stream.
 
     Slots in a block occupy < 10,000 seeds, panels cover 16 consecutive
     blocks. Reserve a million between children, retaining child zero's seed.
@@ -139,8 +183,8 @@ class Captured(Exception):
 def block(policy, env, comm, select, memory, r, early=None, capture=False, trace_sink=None):
     """Three matrices per block. Replay each with the very same frozen prefix memory."""
     generate = policy.generate
-    if getattr(policy.backend,"native",False):
-        generate=lambda gens: position_draw(policy,gens)
+    if getattr(policy,'offline_reference',False):
+        generate=lambda gens: reference_draw(policy,gens)
     request = prop.request
     edits, control, tokens, cut, filled = [], [], Counter(), Counter(), Counter()
     seed = 10000*r
@@ -217,7 +261,7 @@ def block(policy, env, comm, select, memory, r, early=None, capture=False, trace
         out=[None]*len(req)
         for indices in parts:
             # Reset ancillary RNG streams per independently seeded request batch.
-            # No change to vLLM's per-prompt seeds, n, ordering or U24 budget.
+            # No change to per-prompt seeds, n, ordering or U24 budget.
             batch=[req[i] for i in indices]
             if getattr(policy.backend,'native',False):
                 import torch
@@ -235,6 +279,8 @@ def block(policy, env, comm, select, memory, r, early=None, capture=False, trace
                 cut[role]+=sum(x[2] for x in ans)
                 if role=='C' and indices==parts[0]:
                     control.append((req[i].prompt,[x[0] for x in ans]))
+        if getattr(policy,'offline_reference',False):
+            print('REFERENCE_DRAW',r,role,stage,len(req),flush=True)
         return out
 
     with patch.object(nc,'fill',fill),patch.object(policy,'generate',draw):
@@ -287,6 +333,7 @@ def load_pin(directory):
 
 
 def main(prefix,candidate,output):
+    os.environ['CUBLAS_WORKSPACE_CONFIG']=':4096:8'
     import native_run as nr
     from rsi.core.config import from_dict
     import torch
@@ -310,38 +357,51 @@ def main(prefix,candidate,output):
     data=str(cache/cfg.env.data_dir)
     e=nr.BaseKnights(data_dir=data) if name=='knights' else nr.tasks.create(name,data)
     comm=nr.Comm()
+    torch.use_deterministic_algorithms(True)
     group=nr.actors(cfg)
     for i,b in enumerate(group):
         z=base['actors'][i]['adapter']
         assert z.keys()==b.params.keys()
         b.load_state(z,None)
-    cfg.policy.enforce_eager=True
+    assert name=='knights' and p0['mode']=='E3'
+    cfg.policy.backend='hf'
     pol=nr.BasePolicy(cfg.policy,seed=17,learner=group[0])
-    pol.backend.eos_ids=[151645,151643]
-    router=nr.Router(group,pol,comm)
-    router.publish(p0['round'])
-    panel={}
-    for r in range(100001,100017):
-        def capture_panel():
-            audit=[]
-            proposals=block(pol,e,comm,router.select,base['memory'],r,capture=True,
-                            trace_sink=audit)
-            return proposals,audit
-        panel[r],trace=capture_panel()
+    pol.offline_reference=True
+    model=group[0].model
+    print('REFERENCE_BACKEND transformers SDPA, 24 sequences maximum, no paged KV',flush=True)
+    model.gradient_checkpointing_disable()
+    model.eval()
+    def select(i):
+        model.set_adapter(nr.names[i])
+        model.eval()
+        assert model.active_adapter==nr.names[i]
+        pol.learner=group[i]
+    old_a=base['actors'][0]['adapter']
+    new_a=other['actors'][0]['adapter']
+    assert new_a.keys()==old_a.keys()==group[0].params.keys()
+    def capture_panel(r):
+        select(0)
+        group[0].load_state(old_a,None)
+        trace=[]
+        proposals=block(pol,e,comm,select,base['memory'],r,capture=True,trace_sink=trace)
+        return proposals,trace
+    def full_block(r):
+        early,trace=capture_panel(r)
         if r==100001:
-            # Check generated tokens before spending the rest of the panel.
-            _,again=capture_panel()
+            _,again=capture_panel(r)
             assert trace and again
             verify_replay(dict(audit=trace),dict(audit=again))
             print('EARLY_PANEL_VERIFIED',len(trace),flush=True)
         print('PANEL_READY',r,flush=True)
-    pol.backend.check_preemption()
-    new_a=other['actors'][0]['adapter']
-    assert new_a.keys()==group[0].params.keys()
-    group[0].load_state(new_a,None)
-    router.publish(p0['round']+1)
+        group[0].load_state(new_a,None)
+        import explore
+        with patch.object(explore,'drop',reference_drop):
+            result=block(pol,e,comm,select,base['memory'],r,early=early)
+        assert result['stats']['channels']['vd_calls']>0
+        result['early_trace']=digest(trace)
+        return result
     output.mkdir(parents=True,exist_ok=True)
-    meta=dict(sampling='native-position-gumbel-v1',eager=True,prefix=p0['sha256'],arm=p1['arm'],stage=p1['round'],candidate=p1['sha256'],
+    meta=dict(sampling='hf-reference-position-v1',batch_cap=24,prefix=p0['sha256'],arm=p1['arm'],stage=p1['round'],candidate=p1['sha256'],
               bench=name,mode=p0['mode'],script=sha(Path(__file__)),device=torch.cuda.get_device_name(0))
     if (output/'meta.json').exists():
         assert json.loads((output/'meta.json').read_text())==meta
@@ -352,13 +412,11 @@ def main(prefix,candidate,output):
         dest=output/f'{r}.json'
         start=time.monotonic()
         if not dest.exists() or r==100001:
-            result=block(pol,e,comm,router.select,base['memory'],r,early=panel[r])
-            pol.backend.check_preemption()
+            result=full_block(r)
             if r==100001:
-                replay=block(pol,e,comm,router.select,base['memory'],r,early=panel[r])
+                replay=full_block(r)
                 verify_replay(result,replay)
                 print('PAIRED_REPLAY_VERIFIED',r,len(result['audit']),flush=True)
-                pol.backend.check_preemption()
             if dest.exists():
                 old=json.loads(dest.read_text())
                 old.pop('seconds_including_replay')
