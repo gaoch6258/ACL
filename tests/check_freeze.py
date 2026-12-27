@@ -22,7 +22,7 @@ def exercise(b,arm,start):
         (o/'rounds').mkdir()
         (o/'capacity.json').write_text(json.dumps(dict(max_num_seqs=24,blocks=6400,required=6168)))
         (o/'evals.jsonl').write_text(json.dumps(dict(eval_preemptions=0,eval_max_seqs=24)))
-        meta=dict(arm=arm,config=dict(env=dict(name=b)),freeze_after=start,sampling='E3',sources={},delayed=arm=='F2FB')
+        meta=dict(arm=arm,config=dict(env=dict(name=b)),freeze_after=start,sampling='E3',sources={},delayed=arm in ('F2FB','HFON'))
         for i in range(start-len(BANDS[b])+1,start+11):
             samples,z=cycle(s,e,NS(world=1),i,lambda _:None,30000,mem,arm)
             if i<=start:continue
@@ -49,3 +49,4 @@ exercise('crux','H2ND',40)
 
 assert higher.active('F2NDFB',100)==(True,True,True)
 exercise('erdos','F2NDFB',100)
+for arm in ('HFON','HFOFF'):exercise('erdos',arm,100)

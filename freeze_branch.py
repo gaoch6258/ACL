@@ -3,7 +3,7 @@ import hashlib,json,os
 from pathlib import Path
 from rsi.train.local_ckpt import sha
 
-PARENTS={'H2ND':('H0',40),'F2FB':('F2',100),'F2NDFB':('F2ND',100)}
+PARENTS={'HFON':('H0F',100),'HFOFF':('H0F',100),'H2ND':('H0',40),'F2FB':('F2',100),'F2NDFB':('F2ND',100)}
 def manifest(s):
     return hashlib.sha256(json.dumps(s,sort_keys=True,separators=(',',':')).encode()).hexdigest()
 H_SOURCE = ['3b277e3dc5e20c96a3c890b32f74506050d13d06383660341449db00a1770402', 'fdf2f9a4ebd96808d1fb523ebc63c747af62cacd263e9467cd663242b4171092']
@@ -13,14 +13,14 @@ def configure(meta,out):
     arm=meta['arm']
     source,r=PARENTS[arm]
     bench=meta['config']['env']['name']
-    assert (arm,bench) in {('H2ND','crux'),('F2FB','crux'),('F2NDFB','crux'),('F2FB','knights')}
+    assert (arm,bench) in {('HFON','erdos'),('HFOFF','erdos'),('H2ND','crux'),('F2FB','crux'),('F2NDFB','crux'),('F2FB','knights')}
     pin=Path(os.environ['INA_PARENT_PIN']).resolve(strict=True)
     p=json.loads((pin/'READY.json').read_bytes())
     assert p['arm']==source and p['round']==r and p['questions']==60*r
     assert p['bench']==bench and p['mode']==meta['sampling']=='E3' and p['zero']
     assert p['sha256']==os.environ['INA_PARENT_SHA']==sha(pin/'state.pt')
     meta.update(fork=p['sha256'],fork_round=r,fork_arm=source,freeze_after=r,
-                delayed=arm=='F2FB',acceptance_rounds=[r+3,r+10],trial_required=False)
+                delayed=arm in ('F2FB','HFON'),acceptance_rounds=[r+3,r+10],trial_required=False)
     return p['zero']
 
 def load(meta):
@@ -30,10 +30,15 @@ def load(meta):
     state=torch.load(pin,map_location='cpu',weights_only=False)
     old=state['meta']
     assert old['arm']==meta['fork_arm'] and old['special'] and old['world']==1
-    assert manifest(old['sources']) in (H_SOURCE if old['arm']=='H0' else [F_SOURCE])
+    if old['arm']=='H0F':
+        assert manifest(old['sources'])=='47bd8c94b47c0b41d80c782ff3c35050187a2be8c716eb152cd5d35b13f8fa89'
+        assert old['student_feedback'] and not old['delayed'] and meta['student_feedback']
+        assert old['erdos_sha256']==meta['erdos_sha256'] and len(state['memory'].h_feedback)==9
+    else:
+        assert manifest(old['sources']) in (H_SOURCE if old['arm']=='H0' else [F_SOURCE])
     for k in ('versions','seeds','sampling','train_max_seqs','eval_max_seqs'):
         assert old[k]==meta[k],k
-    if old['arm']=='H0':assert old['h_protocol']==1
+    if old['arm'] in ('H0','H0F'):assert old['h_protocol']==1
     else:
         for k in ('size','structural','student_feedback','delayed','local_columns','rollout'):
             assert old[k]==meta[k],k
@@ -69,6 +74,9 @@ def check(out,meta,step):
             assert c['feedback_cells']==48 and c['feedback_source_round']==i-len(BANDS[bench])
             assert [x['groups'] for x in v['stream']]==[12,48]
             assert 0<=c.get('local_feedback_cells',0)<=24
+            if meta['arm'] in ('HFON','HFOFF'):
+                assert not c.get('local_feedback_cells',0)
+                assert bool(meta['delayed'])==(meta['arm']=='HFON')
         a=[t for g in v['sets'] if g['role']=='inspire' for t in g['items']]
         assert len(a)==12 and len(v['future'])==12
         for t in a:

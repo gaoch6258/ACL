@@ -2,7 +2,7 @@
 # GPU (nvidia-smi index) BENCH RUN_ROOT ARM. For noncontiguous CUDA ordinals set INA_DEVICE.
 set -euo pipefail
 umask 077
-[[ $# == 4 && $1 =~ ^[0-9]+$ && $3 == /* && $4 =~ ^(V[1-7]|E[1-6]|O[1-7]|H[0-5]|H0F|H2ND|F2|F2ND|F2FB|F2NDFB)$ ]]
+[[ $# == 4 && $1 =~ ^[0-9]+$ && $3 == /* && $4 =~ ^(V[1-7]|E[1-6]|O[1-7]|H[0-5]|H0F|HFON|HFOFF|H2ND|F2|F2ND|F2FB|F2NDFB)$ ]]
 gpu=$1 bench=$2 arm=$4
 case "$bench" in crux|omega6) ;; knights|erdos) [[ $arm != V7 ]];; *) exit 2;; esac
 cd "$(dirname "$0")"
@@ -26,7 +26,7 @@ if [[ $bench == erdos && ( $arm == F2FB || $arm == F2NDFB ) ]]; then
     export INA_ERDOS_40G=1 TMPDIR="$RSI_NODE_CACHE/tmp"
     mkdir -p "$TMPDIR"
 elif [[ $bench == erdos && $arm == H* ]]; then
-    [[ $arm =~ ^(H0F|H0|H1|H5)$ && -z ${INA_H_WARM:-} && -z ${INA_H_FORK_ROUND:-} ]]
+    [[ $arm =~ ^(H0F|H0|H1|H5|HFON|HFOFF)$ && -z ${INA_H_WARM:-} && -z ${INA_H_FORK_ROUND:-} ]]
     trial_end=10
     export INA_ERDOS_40G=1
     export TMPDIR="$RSI_NODE_CACHE/tmp"
