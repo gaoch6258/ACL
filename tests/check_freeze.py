@@ -22,7 +22,7 @@ def exercise(b,arm,start):
         (o/'rounds').mkdir()
         (o/'capacity.json').write_text(json.dumps(dict(max_num_seqs=24,blocks=6400,required=6168)))
         (o/'evals.jsonl').write_text(json.dumps(dict(eval_preemptions=0,eval_max_seqs=24)))
-        meta=dict(arm=arm,config=dict(env=dict(name=b)),freeze_after=start,sampling='E3',sources={},delayed=arm=='F2FB')
+        meta=dict(arm=arm,config=dict(env=dict(name=b)),freeze_after=start,sampling='standard' if b=='omega6' else 'E3',sources={},delayed=arm=='F2FB')
         for i in range(start-len(BANDS[b])+1,start+11):
             samples,z=cycle(s,e,NS(world=1),i,lambda _:None,30000,mem,arm)
             if i<=start:continue
@@ -43,6 +43,6 @@ def exercise(b,arm,start):
             else:raise RuntimeError('missed drift')
         print(b,arm,'ok',flush=True)
 assert higher.active('F2FB',100)==(True,True,True)
-for b in ('crux','knights','erdos'):exercise(b,'F2FB',100)
+for b in ('crux','knights','erdos','omega6'):exercise(b,'F2FB',100)
 exercise('crux','F2NDFB',100)
 exercise('crux','H2ND',40)

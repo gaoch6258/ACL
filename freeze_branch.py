@@ -13,11 +13,11 @@ def configure(meta,out):
     arm=meta['arm']
     source,r=PARENTS[arm]
     bench=meta['config']['env']['name']
-    assert (arm,bench) in {('H2ND','crux'),('F2FB','crux'),('F2NDFB','crux'),('F2FB','knights')}
+    assert (arm,bench) in {('H2ND','crux'),('F2FB','crux'),('F2NDFB','crux'),('F2FB','knights'),('F2FB','omega6')}
     pin=Path(os.environ['INA_PARENT_PIN']).resolve(strict=True)
     p=json.loads((pin/'READY.json').read_bytes())
     assert p['arm']==source and p['round']==r and p['questions']==60*r
-    assert p['bench']==bench and p['mode']==meta['sampling']=='E3' and p['zero']
+    assert p['bench']==bench and p['mode']==meta['sampling']==('standard' if bench=='omega6' else 'E3') and p['zero']
     assert p['sha256']==os.environ['INA_PARENT_SHA']==sha(pin/'state.pt')
     meta.update(fork=p['sha256'],fork_round=r,fork_arm=source,freeze_after=r,
                 delayed=arm=='F2FB',acceptance_rounds=[r+3,r+10],trial_required=False)
@@ -64,7 +64,10 @@ def check(out,meta,step):
         u=v['ranks'][0]['updates']
         assert u[1]['frozen'] and not u[1]['norm'] and all(math.isfinite(x['norm']) for x in u)
         c=v['channels']
-        assert c['vd_calls']>0 and c['vd_samples']>0
+        if bench=='omega6':
+            assert c['edits_masked']==c['edits_draws']==96
+        else:
+            assert c['vd_calls']>0 and c['vd_samples']>0
         if meta['arm']!='H2ND':
             assert c['feedback_cells']==48 and c['feedback_source_round']==i-len(BANDS[bench])
             assert [x['groups'] for x in v['stream']]==[12,48]
