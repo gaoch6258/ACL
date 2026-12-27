@@ -6,7 +6,7 @@ CYCLE, OPEN, BETA = 40, 4, 0.2
 
 def config(arm, bench, size):
     assert arm in ARMS
-    assert (bench,size)==(('erdos',8) if arm=='F3P4' else ('crux',4))
+    assert (bench,size)==(('erdos',4) if arm=='F3P4' else ('crux',4))
     return dict(parent='F2', intervention=dict(F3P1='periodic_freeze', F3P2='periodic_kl',
                 F3P3='operation_transfer', F3P4='graph_edit')[arm],
                 cycle=CYCLE if arm in ARMS[:2] else None, open_rounds=OPEN if arm in ARMS[:2] else None,

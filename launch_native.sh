@@ -13,6 +13,7 @@ size=4
 if [[ $arm == F2* || $arm == F3P* ]]; then
     size=${INA_F_SIZE:?Specify 4 or 8}
     [[ $size == 4 || $size == 8 ]]
+    [[ $arm != F3P* || $size == 4 ]]
     [[ $arm != F2ND || ( $size == 4 && ( $bench == knights || $bench == crux ) ) ]]
     [[ ${INA_TRIAL_ONLY:-0} == 0 && -z ${INA_H_WARM:-} && -z ${INA_H_FORK_ROUND:-} ]]
 fi

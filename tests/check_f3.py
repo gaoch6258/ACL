@@ -33,6 +33,13 @@ def phases():
 
 def run(arm):
     bench='erdos' if arm=='F3P4' else 'crux'
+    f.config(arm,bench,4)
+    try:
+        f.config(arm,bench,8)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError('unexpected 8B arm')
     p=Stream()
     p.backend=NS(omega_stream=True,calls=0)
     env=create(bench,None)
