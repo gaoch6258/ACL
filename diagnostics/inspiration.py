@@ -1,48 +1,83 @@
-"""Frozen B, C and memory. Use the original F2 (CRUX) checkout."""
-import os,sys,json,time,hashlib,signal
-from pathlib import Path
-from unittest.mock import patch
-from collections import Counter
-from statistics import fmean
-from diagnostics.paired import load_pin,digest,nc,sha
-from rsi.core.config import from_dict
-
-"""Standalone fixed-partner evaluation. Never import this into a training process."""
-import copy
-import hashlib
-import json
-import os
-import random
-import sys
-import time
+"""Paired CRUX evaluation with one realized control per partner and seed.
+A frozen R0 trajectory is shared only when its initial adapter identity agrees.
+No training state is written. All samples remain in the local experiment store.
+"""
+import copy, fcntl, hashlib, json, os, signal, sys, time
 from collections import Counter
 from dataclasses import replace
-from importlib.metadata import version
 from pathlib import Path
-from statistics import mean
+from statistics import fmean,mean
 from unittest.mock import patch
-
+import explore
 import native_cycle as nc
 import scale_proposals as prop
+from diagnostics.paired import load_pin
+from rsi.core.config import from_dict
 from rsi.train.local_ckpt import sha
-
 
 def digest(obj):
     return hashlib.sha256(json.dumps(obj,sort_keys=True,separators=(',',':')).encode()).hexdigest()
 
 
-class Captured(Exception):
-    pass
+class Tape:
+    """Capture seeded batches in order. Separate control and treatment streams."""
+    def __init__(self, shared=None, full=None):
+        self.data={'control':[], 'treatment':[]}
+        self.source={} if shared is None else {'control':shared}
+        if full is not None:self.source=full
+        self.index=Counter()
+        self.fixed=False
+        self.mask=None
 
+    @property
+    def lane(self):
+        return 'control' if self.fixed else 'treatment'
 
-def block(policy, env, comm, select, memory, r, early=None, capture=False):
+    def draws(self, original, policy, gens, mode, seed, numeric, channels):
+        # Masked batches must run through the real E3 hook when sampled. A
+        # recorded batch incurs no forward pass and restores its measured counters.
+        self.mask=[mode,seed,numeric]
+        before=channels.copy()
+        try:
+            if self.lane in self.source:
+                out=policy.generate(gens)
+                channels.update(self.data[self.lane][-1]['counts'])
+                return out
+            out=original(policy,gens,mode,seed,numeric,channels)
+            self.data[self.lane][-1]['counts']=dict(channels-before)
+            return out
+        finally:self.mask=None
+
+    def generate(self, original, req, role, stage):
+        lane=self.lane
+        key=digest([stage,role,self.mask,[repr(g) for g in req]])
+        j=self.index[lane]
+        self.index[lane]+=1
+        if lane in self.source:
+            entry=self.source[lane][j]
+            assert entry['key']==key, ('input drift',lane,j,stage,role)
+            ans=copy.deepcopy(entry['answers'])
+            assert digest(ans)==entry['sha'], 'response drift'
+        else:
+            ans=list(original(req))
+            entry=dict(key=key,answers=copy.deepcopy(ans),sha=digest(ans))
+        assert len(ans)==len(req) and all(len(x)==g.n for g,x in zip(req,ans))
+        self.data[lane].append(entry)
+        return ans
+
+    def verify(self):
+        for lane,items in self.source.items():
+            assert self.index[lane]==len(items), ('unconsumed batches',lane)
+
+def block(policy, env, comm, select, memory, r, tape=None):
     """Three matrices per block. Replay each with the very same frozen prefix memory."""
+    if tape is None:tape=Tape()
+    original_draws=explore.draws
     generate = policy.generate
     request = prop.request
     edits, control, tokens, cut, filled = [], [], Counter(), Counter(), Counter()
     seed = 10000*r
     assert 100000 <= r < 200000
-    origins=[]
     traces=[]
     stage = 0
     solves = 0
@@ -62,6 +97,7 @@ def block(policy, env, comm, select, memory, r, early=None, capture=False):
             return replace(g,sample_seed=seed+1000*stage+16*idx+attempts[idx])
 
         def run(group):
+            tape.fixed=(stage==2 or (stage>=3 and not group[0]["prior"]))
             prop.fill(p,e,mode,band,agent,group,reasons,stats,sampler,mask_seed)
             for b in group:
                 for t in b['items']:
@@ -74,24 +110,6 @@ def block(policy, env, comm, select, memory, r, early=None, capture=False):
         with patch.object(prop,'request',seeded):
             if stage <= 2:
                 run(bs)
-                if stage==1:
-                    refs=digest([b['refs'] for b in bs])
-                    if capture:
-                        raise Captured(([b['items'] for b in bs],refs,dict(tokens),dict(cut),dict(filled)))
-                    if early is not None:
-                        proposals,reference,used,trunc,fallback=early
-                        assert refs==reference
-                        tokens.update(used)
-                        cut.update(trunc)
-                        filled.update(fallback)
-                        rng=random.Random(f'mix-{r}')
-                        for k,b in enumerate(bs):
-                            pools=[copy.deepcopy(proposals[k]),b['items']]
-                            picks=[rng.sample(x,2) for x in pools]
-                            labels=[0,0,1,1]
-                            rng.shuffle(labels)
-                            b['items']=[picks[i].pop() for i in labels]
-                            origins.append(labels)
             else:
                 # Keep control generation and retry batches independent of the A condition.
                 ctrl=[not b['prior'] for b in bs]
@@ -115,7 +133,9 @@ def block(policy, env, comm, select, memory, r, early=None, capture=False):
             solves+=1
         out=[None]*len(req)
         for indices in parts:
-            for i,ans in zip(indices,generate([req[i] for i in indices]),strict=True):
+            if role!='proposals':tape.fixed=(role=='C' and indices==parts[0])
+            results=tape.generate(generate,[req[i] for i in indices],role,stage)
+            for i,ans in zip(indices,results,strict=True):
                 out[i]=ans
                 traces.append(digest([req[i].sample_seed,req[i].prompt,[x[0] for x in ans]]))
                 tokens[role]+=sum(len(x[0]) for x in ans)
@@ -124,30 +144,17 @@ def block(policy, env, comm, select, memory, r, early=None, capture=False):
                     control.append((req[i].prompt,[x[0] for x in ans]))
         return out
 
-    with patch.object(nc,'fill',fill),patch.object(policy,'generate',draw):
-        try:
-            _,z=nc.cycle(policy,env,comm,r,select,60,copy.deepcopy(memory),'H1')
-        except Captured as event:
-            assert capture
-            return event.args[0]
+    def replay_draws(*args):
+        return tape.draws(original_draws,*args)
+    with patch.object(nc,'fill',fill),patch.object(policy,'generate',draw),patch.object(explore,'draws',replay_draws):
+        _,z=nc.cycle(policy,env,comm,r,select,60,copy.deepcopy(memory),'H1')
+    tape.verify()
     assert stage==5 and solves==4 and len(control)==12
     matrices=[]
     for k in range(3):
         a,=[s['items'] for s in z['sets'] if s['chain']==k and s['role']=='inspire']
         t,s=mean(x['treated'] for x in a),mean(x['control'] for x in a)
         result=dict(T=t,S=s,I=t-s)
-        if origins:
-            by_origin=[[],[]]
-            rows=sorted([b for b in z['sets'] if b['chain']==k and b['role']=='problem'],key=lambda b:b['row'])
-            for col in range(4):
-                cells=[row['items'][col] for row in rows]
-                assert len({x['draft_key'] for x in cells})==1
-                for i in [0,1]:
-                    by_origin[i].append(mean(x['utility'] for x,source in zip(cells,origins[k])
-                                             if not x['self_edit'] and source==i))
-            a0,a1=map(mean,by_origin)
-            result=dict(S=s,T=a1,I=a1-s,early=a0,early_net=a0-s,delta=a1-a0,
-                        labels=origins[k],columns=by_origin)
         matrices.append(result)
     return dict(block=r,band=z['band'],matrices=matrices,control=digest([z['draft_only'],control]),
                 replay=digest(traces),tokens=dict(tokens),truncated=dict(cut),fallback=dict(filled),stats=z)
@@ -169,6 +176,34 @@ def summarize(blocks):
             structures=dict(motifs),distinct=len({str(t['key']) for b,t in rows}),copies=sum(t['copy'] for b,t in rows),changed=sum(t['key']!=t['draft_key'] for b,t in rows))
     out['delta']=out['inspired']['q']-out['self']['q']
     return out
+
+def matched(evaluate,storage,stage,identity,atomic):
+    storage.parent.mkdir(parents=True,exist_ok=True)
+    with storage.with_suffix('.lock').open('a') as fd:
+        fcntl.flock(fd,fcntl.LOCK_EX)
+        new=not storage.exists()
+        if new:
+            assert stage==0,'missing R0'
+            tape=Tape()
+        else:
+            data=json.loads(storage.read_text())
+            assert data['identity']==identity and digest(data['tape'])==data['sha']
+            tape=Tape(full=data['tape']) if not stage else Tape(shared=data['tape']['control'])
+        z=evaluate(tape)
+        # Re-run the original verifier and reward calculations. Every request
+        # must match its recorded prompt, sampling parameters, seed and mask.
+        again=evaluate(Tape(full=tape.data))
+        assert digest(z)==digest(again), 'scoring drift under identical responses'
+        if new:
+            atomic(storage,dict(identity=identity,tape=tape.data,sha=digest(tape.data),
+                                 control=z['control'],result=digest(z)))
+        else:
+            assert z['control']==data['control'], 'different realized control'
+            if not stage:assert digest(z)==data['result'], 'different initial score'
+        z['fixed_tape']=digest(tape.data['control'])
+        z['scoring_verified']=True
+        z['shared_zero']=not stage
+        return z
 
 def main(root,candidate,output):
     import native_run as nr
@@ -207,12 +242,18 @@ def main(root,candidate,output):
     output.mkdir(parents=True,exist_ok=True)
     n=20 if name=='knights' else 16
     script=sha(Path(__file__))
+    store=Path(os.environ['INA_REPLAY_ROOT'])
+    assert store.is_absolute()
+    shared=store/script/p0['sha256']
     with patch.object(nc,'cycle',paired):
         for stage in range(0,401,100):
             state,p=load_pin(candidate/'pins'/f'r{stage}')
             assert all(p[k]==p0[k] for k in ('bench','mode')) and p['round']==stage
             assert p['arm'] in ('F2','F2ND')
-            if stage==0:arm=p['arm']
+            if stage==0:
+                arm=p['arm']
+                initial=state['digests'][0]
+                assert initial and len(initial)==64
             assert arm==p['arm']
             def protocol(m):
                 assert m['delayed']==(m['arm']=='F2')
@@ -227,23 +268,26 @@ def main(root,candidate,output):
             if (folder/'meta.json').exists():assert json.loads((folder/'meta.json').read_text())==meta
             else:nr.atomic(folder/'meta.json',meta)
             batch=[]
-            for i in range(n):
+            order=list(range(n))
+            if arm=='F2ND':order=order[n//2:]+order[:n//2]
+            for pos,i in enumerate(order):
                 r=100001+i
                 dest=folder/f'{r}.json'
-                def evaluate():
-                    z=block(pol,e,comm,router.select,base['memory'],r)
+                def evaluate(tape):
+                    z=block(pol,e,comm,router.select,base['memory'],r,tape)
                     assert pol.backend.check_preemption()==0
                     return z
                 if dest.exists():z=json.loads(dest.read_text())
                 else:
-                    z=evaluate()
-                    if i==0:assert digest(evaluate())==digest(z),'replay mismatch'
+                    key=dict(script=script,partner=p0['sha256'],initial=initial,block=r)
+                    z=matched(evaluate,shared/f'{r}.json',stage,key,nr.atomic)
+                assert z['scoring_verified'] and z['fixed_tape']
                 assert z['block']==r and z['control']==controls.setdefault(i,z['control']),'control drift'
                 if not dest.exists():nr.atomic(dest,z)
                 batch.append(z['stats'])
-                nr.atomic(output/'progress.json',dict(done=(stage//100)*n+i+1,total=n*5,stage=stage,
+                nr.atomic(output/'progress.json',dict(done=(stage//100)*n+pos+1,total=n*5,stage=stage,
                           eval_pre=0,time=int(time.time())))
-                print('DIAG',stage,i+1,n,flush=True)
+                print('DIAG',stage,pos+1,n,flush=True)
             history[str(stage)]=summarize(batch)
             nr.atomic(folder/'summary.json',history[str(stage)])
     pol.close()
