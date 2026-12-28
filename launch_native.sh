@@ -4,6 +4,8 @@ set -euo pipefail
 umask 077
 [[ $# == 4 && $1 =~ ^[0-9]+$ && $3 == /* && $4 =~ ^(V[1-7]|E[1-6]|O[1-7]|H[0-5]|H0F|F2|F2ND|F3|F4|F4ND)$ ]]
 gpu=$1 bench=$2 arm=$4
+[[ $arm == F4 && ${INA_F_SIZE:-4} == 4 ]]
+export INA_F_SIZE=4
 case "$bench" in crux|omega6) ;; knights|erdos) [[ $arm != V7 ]];; *) exit 2;; esac
 cd "$(dirname "$0")"
 mkdir -p "$3/logs"
@@ -33,7 +35,7 @@ if [[ $bench == erdos && $arm == H* ]]; then
 else
     unset INA_ERDOS_40G
 fi
-export INA_MODEL="$RSI_NODE_CACHE/models/Qwen3-${size}B-Base"
+export INA_MODEL="$RSI_NODE_CACHE/models/OctoThinker-3B-Hybrid-Base"
 [[ -s "$INA_MODEL/model.safetensors.index.json" && -x "$NATIVE_ENV/bin/python" ]]
 [[ $(realpath "$NATIVE_ENV") == "$RSI_NODE_CACHE/"* ]]
 exec 9>"$home/active.lock"
@@ -41,6 +43,7 @@ flock -n 9
 exec 8>"/tmp/field-q3-$UID-$gpu.lock"
 flock -n 8
 test ! -e "$home/formal/DONE"
+test ! -e "$home/HOLD"
 uuid=$(nvidia-smi -i "$gpu" --query-gpu=uuid --format=csv,noheader)
 busy=$(nvidia-smi -i "$uuid" --query-compute-apps=pid --format=csv,noheader,nounits)
 [[ $uuid == GPU-* && -z $busy ]] || { echo "GPU $gpu unavailable"; exit 1; }
@@ -87,6 +90,8 @@ else
     python native_check.py "$home/trial" "$bench" "$arm" 2>&1 | tee -a "$home/logs/check.log"
     if [[ $(printenv INA_TRIAL_ONLY || true) == 1 ]]; then phase passed; exit 0; fi
 fi
+"$NATIVE_ENV/bin/python" octo_base.py "$INA_MODEL" "$RSI_NODE_CACHE" "$bench" >"$home/logs/inputs.log" 2>&1
+test ! -e "$home/HOLD"
 run formal 0
 if [[ ! -e "$home/formal/DONE" ]]; then phase paused; exit 0; fi
 python native_check.py "$home/formal" "$bench" "$arm"

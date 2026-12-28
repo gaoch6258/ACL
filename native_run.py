@@ -23,7 +23,8 @@ from rsi.core.config import load
 from rsi.policy.learner import Learner
 import set_env as tasks
 from native_cycle import cycle, ARMS, ROLES
-from field_base import BasePolicy, BaseKnights
+from field_base import BaseKnights
+from octo_base import OctoPolicy as BasePolicy, MODEL, MANIFEST, check_inputs
 from rsi.train.local_ckpt import LocalMirror
 from set_memory import Memory
 from rsi.eval.holdout import evaluate
@@ -127,8 +128,8 @@ def main():
     assert {k:v.split("+")[0] for k,v in versions.items()}==dict(
         vllm="0.8.5.post1",torch="2.6.0",transformers="4.51.1",peft="0.14.0"),versions
     import vllm
-    from vllm.model_executor.models.qwen3 import Qwen3ForCausalLM
-    assert Qwen3ForCausalLM.__module__=="vllm.model_executor.models.qwen3"
+    from vllm.model_executor.models.llama import LlamaForCausalLM
+    assert LlamaForCausalLM.__module__=="vllm.model_executor.models.llama"
     assert Path(vllm.__file__).resolve().is_relative_to(cache.resolve())
     assert not any("overlay" in p for p in sys.path) and "rsi.policy.vllm_qwen3" not in sys.modules
     print("INA_NATIVE",versions,vllm.__file__,flush=True)
@@ -139,6 +140,7 @@ def main():
     bench = os.getenv("INA_BENCH", "crux")
     assert bench in tasks.SIZES
     arm=os.environ["INA_ARM"]
+    assert arm=="F4" and stage=="formal" and os.environ["INA_F_SIZE"]=="4"
     import omega_edits as oe
     graph_h=bench=="erdos" and arm.startswith("H")
     assert graph_h==(os.getenv("INA_ERDOS_40G")=="1")
@@ -190,7 +192,7 @@ def main():
     assert pc.role_balance and (pc.lora_rank,pc.lora_alpha)==(16,32)
     data=str(cache/cfg.env.data_dir)
     env=BaseKnights(data_dir=data) if bench=="knights" else tasks.create(bench,data)
-    assert pc.model==str((cache/"models"/("Qwen3-8B-Base" if large else "Qwen3-4B-Base")).resolve())
+    assert pc.model==str((cache/"models"/MODEL).resolve())
     sizes = tasks.SIZES[bench]
     assert all(len(env.holdout(k)) == n for k, n in sizes.items())
     sources = list(Path("rsi").rglob("*.py")) + list(Path(".").glob("*.py"))
@@ -232,6 +234,9 @@ def main():
     if arm.startswith("E"):
         assert bench==("knights" if arm=="E6" else "crux")
         meta.update(sampling=explore.sampling(arm),fork=fork_digest(arm) if formal else None)
+    meta.update(size=3,recipe_size=4,backbone=MANIFEST,prompt_format="bos-question-answer-v1",eos_ids=[128001])
+    from transformers import AutoTokenizer
+    meta['input_manifest']=check_inputs(AutoTokenizer.from_pretrained(pc.model,local_files_only=True),env)
     previous = None
     if comm.is_main:
         if (out / "config.json").exists():
@@ -257,7 +262,9 @@ def main():
     if graph_h:
         policy.backend.stream_tokens=1024
         assert policy.backend.capacity["blocks"]==meta["kv_blocks"]
-    policy.backend.eos_ids=[151645,151643]
+    assert group[0].eos_ids==[128001] and len(policy.tokenizer)==128256
+    assert group[0].model.config.vocab_size==len(policy.tokenizer)
+    policy.backend.eos_ids=group[0].eos_ids
     atomic(out/"capacity.json",policy.backend.capacity)
     mirror=LocalMirror(out,cache/"ckpt",3)
     router = Router(group, policy, comm)
@@ -469,7 +476,14 @@ def main():
             print('INA_ACCEPTED',r,q,status['trial_qph'],flush=True)
         if r==1:
             mirror.flush()
-            verify(out,1)
+            marker=verify(out,1)
+            first=json.loads((out/'rounds'/'round-000001.json').read_bytes())
+            assert first['train_preemptions']==history[0]['eval_preemptions']==0
+            assert first['solver_samples']==480 and first['questions']==60
+            assert [x['groups'] for x in first['stream']]==[12,48]
+            assert all(0<x['peak']<=24 for x in first['stream'])
+            atomic(out/'acceptance'/'r1.json',dict(groups=60,sha256=marker,preemptions=0,
+                   qph=first['qph'],norms=[x['norm'] for x in first['ranks'][0]['updates']]))
     pin_if_due()
     validate_inline()
     while q < budget and (not limit or r < limit):

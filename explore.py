@@ -23,7 +23,7 @@ def valid_adv(items, errors):
     return [(x-mu)/(sd+1e-4) for x in xs]+[-1.]*len(errors)
 
 def protect(tok):
-    ids=set(tok.all_special_ids)|{151643,151645}
+    ids=set(tok.all_special_ids)|{tok.eos_token_id,tok.bos_token_id}
     for s in [*'0123456789{}[]():, ."-+_\\\n','input','ops','k','s','true','false','null',
               '{"','":','":[','":["','","','"],','"]}','],"',',"','": ',' "']:
         ids.update(tok.encode(s,add_special_tokens=False))

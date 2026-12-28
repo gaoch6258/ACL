@@ -113,7 +113,8 @@ class VLLMBackend(Backend):
             sched=engine.scheduler_config
             self.scheduler,=engine.scheduler
             assert sched.max_num_seqs==24 and not cfg.enable_prefix_caching
-            assert engine.model_config.hf_config.model_type=="qwen3"
+            assert engine.model_config.hf_config.model_type=="llama"
+            assert engine.model_config.hf_config.vocab_size==128256
             blocks=cfg.num_gpu_blocks
             required=24*((max_model_len+cfg.block_size-1)//cfg.block_size+1)
             self.capacity=dict(blocks=blocks,required=required,block_size=cfg.block_size,

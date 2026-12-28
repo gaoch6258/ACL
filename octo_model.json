@@ -1,0 +1,38 @@
+{
+  "repo": "OctoThinker/OctoThinker-3B-Hybrid-Base",
+  "revision": "35044b99aec6e9932e671552e54253c726fd5f24",
+  "files": {
+    "config.json": [
+      895,
+      "37c1e65839c47b46a53e8622fce10e14946f2c44"
+    ],
+    "generation_config.json": [
+      121,
+      "3e7e0c15f40da9714bb22b2538535cb5f42ba774"
+    ],
+    "model-00001-of-00002.safetensors": [
+      4965799096,
+      "410828c882bee4145f58c4799d40c91827dee8a752a6063374b35b7c31b3efae"
+    ],
+    "model-00002-of-00002.safetensors": [
+      1459729952,
+      "ceafd29ab18a56de1bde0bf313d4cb9f880766d908c50cc422ca3ff4372bc40a"
+    ],
+    "model.safetensors.index.json": [
+      20919,
+      "d3a1f0f5f401eeadca0c7a6786bd9e877fd42e58"
+    ],
+    "special_tokens_map.json": [
+      301,
+      "cfabacc2620186cd3dd4b1dde9a37e057208636e"
+    ],
+    "tokenizer.json": [
+      17209920,
+      "6b9e4e7fb171f92fd137b777cc2714bf87d11576700a1dcd7a399e7bbe39537b"
+    ],
+    "tokenizer_config.json": [
+      50526,
+      "795f75993a20250b35fee4a0685d080b1a01ab2b"
+    ]
+  }
+}

@@ -108,7 +108,7 @@ def check(out,bench,arm,*,inline_round=None):
     extra={}
     if arm in final_two.ARMS:
         from final_two import check_early
-        assert inline and meta['size'] in (4,8)
+        assert inline and meta['size']==3 and meta['recipe_size']==4 and arm=='F4'
         extra.update(check_early(meta,rows,evaluations))
         if arm in f3.ARMS:
             assert f3.config(arm,bench,meta['size'])==meta['f3']
