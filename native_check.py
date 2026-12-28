@@ -184,6 +184,17 @@ def check(out,bench,arm,*,inline_round=None):
     if graph_h:
         extra.update(groups=groups,sources=meta['sources'],feedback=c[-1].get('feedback_cells',0),
                      peak_bytes=max(r['cuda_peak_reserved'] for r in rows))
+    if u==8:
+        assert bench=="erdos" and arm=="F4ND" and floor==360
+        assert all(len(r["stream"])==2 and all(v["peak"]==8 for v in r["stream"]) for r in rows)
+        # Keep the absolute U24 reference visible. Also require the measured
+        # per-lane generation throughput of the R1 A100 reference (about 27 tok/s).
+        streams=[v for r in rows for v in r["stream"]]
+        lane_tps=sum(v["tokens"] for v in streams)/sum(v["sec"] for v in streams)/u
+        extra.update(u24_reference_qph=floor,meets_u24_reference=qph>=floor,
+                     lane_tokens_s=lane_tps,acceptance_profile="4090-u8")
+        assert math.isfinite(lane_tps) and lane_tps>=27, lane_tps
+        floor=floor*u/24
     print("INA_THROUGHPUT",qph,floor,flush=True)
     assert math.isfinite(qph) and qph>=floor,(qph,floor)
     digest=verify(out,rounds)

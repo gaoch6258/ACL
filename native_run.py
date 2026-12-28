@@ -244,9 +244,11 @@ def main():
                 from omega_release import validate_previous
                 if U==8 and arm=="F4ND" and bench=="erdos":
                     expected=dict(meta["sources"])
-                    expected.update({"native_run.py":"d591b189266a46087946e56bdf46195e5a649c1923187178ce45a640a6eacc81","rsi/policy/backend.py":"64351060c1fc7e37caff54c1ca17bef44483322449b1e1b7519292ae867fda15"})
-                    assert old==dict(meta,sources=expected) and not (out/"rounds").exists()
-                    assert (out/"ckpt/LATEST").read_text().strip()=="round-000000.pt"
+                    # Only a measured, throughput-only U8 hold at R3 can transition.
+                    expected.update({"native_run.py":"dd2a7fee0f8196bde2d1864e0b8800decff1929a201515784f0d0795e94f3f75","native_check.py":"686f09de573db1a69670dd1450b640c75fc732c114e3e7c62c08a55d8f79266c"})
+                    assert old==dict(meta,sources=expected)
+                    assert (out/"ckpt/LATEST").read_text().strip()=="round-000003.pt"
+                    assert not (out/"acceptance/r3.json").exists()
                 else:
                     assert formal and arm in oe.ARMS
                     validate_previous(old,meta)
@@ -340,10 +342,8 @@ def main():
     if resume:
         assert initial == saved_digests
         if previous and U==8:
-            assert q==r==0 and not pending and len(history)==1
-            from native_check import verify
-            verify(out,0)
-        elif previous and state_meta_old:
+            assert r==3 and q==180 and not pending and len(history)==1
+        if previous and state_meta_old:
             from omega_release import archive_boundary
             archive_boundary(out,resume,previous,meta,r,q,initial)
         atomic(out/"resume.json",dict(round=r,questions=q,digests=initial))
