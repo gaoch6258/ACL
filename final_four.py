@@ -3,7 +3,8 @@ from collections import Counter
 from statistics import fmean
 import math
 
-ARMS = ('F4', 'F4ND')
+SCALES = {'F4L2': 2.0, 'F4L05': 0.5}
+ARMS = ('F4', 'F4ND', *SCALES)
 PINS = sorted(set(range(0,501,25)) | {1,40,41,76,77,80,81})
 def update_b(step):
     assert 1 <= step <= 500
@@ -15,7 +16,7 @@ def boundary(step):
 def config(arm,bench,size):
     assert arm in ARMS and size in (4,8)
     assert arm=='F4' or (bench=='crux' and size==4)
-    return dict(warm=40,cycle=40,slow_updates=4,total_b=84,pins=PINS,
+    return dict(**({'future_multiplier':SCALES[arm]} if arm in SCALES else {}),warm=40,cycle=40,slow_updates=4,total_b=84,pins=PINS,
                 revision=dict(knights='paired_names_history',crux='E3',erdos='free',omega6='structural')[bench])
 
 def summary(stats,bench,step):

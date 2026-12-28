@@ -266,6 +266,12 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             scale=math.sqrt(getattr(memory,"future_ms",0.25)+1e-6)
             live=max(ds)-min(ds)>1e-9
             adv=[(-0.5 if t["copy"] else (d/scale if live else 0.)) for t,d in zip(items,ds)]
+            if arm in final_two.f4.SCALES:
+                # Unequal strengths must not change the RMS history or the penalties.
+                for j, t in enumerate(items):
+                    t['future_scale'] = scale
+                    if not t['copy']:
+                        adv[j] *= final_two.f4.SCALES[arm]
             if arm in higher.NO_DELAY:
                 adv=[-0.5 if t["copy"] else 0. for t in items]
             adv.extend([-1.]*len(errors))
@@ -286,6 +292,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             samples[b["i"]].append(TrainSample(p,ids,z,1/len(adv),allowed,role))
         fields="obj key hits complete_hits complete_mixed raw_q utility direct_hits solver truncated edit_code prelude_depth wrong copy dup reference_similarity adv future control treated col self_edit draft_key draft_source_round target line parent depth mask mask_result weights held gain before after paired q_future name_seed".split()
         if slow:fields+=['attempt','reward']
+        if arm in final_two.f4.SCALES:fields.append('future_scale')
         records.append(dict(chain=chain,row=row,role=role,author=b["i"],trained_rejects=len(errors),
                             items=[{k:t[k] for k in fields if k in t} for t in items]))
 

@@ -29,15 +29,34 @@ def run(bench,arm):
             z.update(h_active=[True]*3,cuda_peak_allocated=10,stream=[dict(groups=n,peak=24,tokens=10) for n in (12,48)])
             rows.append(json.loads(json.dumps(z)))
     ev=dict(test_in=dict(total=600),test_out=dict(total=300)) if bench=='omega6' else dict(total=dict(knights=500,crux=800,erdos=296)[bench])
-    meta=dict(arm=arm,delayed=arm=='F4',config=dict(env=dict(name=bench)),sources={},sampling='E3')
+    meta=dict(arm=arm,delayed=arm!='F4ND',f4=f4.config(arm,bench,4),config=dict(env=dict(name=bench)),sources={},sampling='E3')
     for n in (3,10):
         final_two.check_early(meta,rows[:n],[dict(agents=dict(C=ev))])
     print(bench,arm,'ok',flush=True)
-    return [(z['future'],z['draft_only']) for z in rows]
+    return rows
 assert sum(f4.update_b(i) for i in range(1,501))==84
 assert [i for i in range(1,100) if f4.boundary(i)]==[41,77,81]
 assert higher.active('F4',41)==higher.active('F4ND',41)==(True,False,True)
 assert higher.active('F4',77)==(True,True,True)
 for bench in BANDS:
     x=run(bench,'F4')
-    if bench=='crux':assert x==run(bench,'F4ND')
+    if bench!='crux':continue
+    nd=run(bench,'F4ND')
+    for arm,weight in [('F4L2',2.),('F4L05',.5)]:
+        assert all(higher.active(arm,s)==higher.active('F4',s) for s in range(1,501))
+        count=0
+        for base,off,scaled in zip(x,nd,run(bench,arm),strict=True):
+            assert base['future']==off['future']==scaled['future']
+            assert base['draft_only']==off['draft_only']==scaled['draft_only']
+            for b,v in zip(base['sets'],scaled['sets'],strict=True):
+                if b['role']!='inspire':
+                    assert b==v
+                    continue
+                for t,z in zip(b['items'],v['items'],strict=True):
+                    assert z['adv']==(-0.5 if t['copy'] else weight*t['adv'])
+                    count+=int(z['adv']!=t['adv'])
+        assert count>0
+        for b,size in [('erdos',4),('crux',8)]:
+            try:f4.config(arm,b,size)
+            except AssertionError:pass
+            else:raise AssertionError('invalid configuration accepted')

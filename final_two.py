@@ -78,6 +78,17 @@ def check_early(meta, rows, evaluations):
             assert ch['vd_samples']>0 and ch['vd_calls']>0
         a=[t for g in row['sets'] if g['role']=='inspire' for t in g['items']]
         assert len(a)==12
+        if meta['arm'] in f4.SCALES:
+            weight = f4.SCALES[meta['arm']]
+            assert meta['f4']['future_multiplier']==weight
+            for batch in row['sets']:
+                if batch['role']!='inspire': continue
+                items=batch['items']
+                ds=[t['future'] for t in items]
+                live=max(ds)-min(ds)>1e-9
+                for t in items:
+                    expected=-.5 if t['copy'] else weight*(t['future']/t['future_scale'] if live else 0.)
+                    assert t['adv']==expected
         for t in a:
             assert abs(t['future']-(t['treated']-t['control']))<1e-8
             if not meta['delayed']:

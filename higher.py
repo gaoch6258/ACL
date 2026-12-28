@@ -31,8 +31,8 @@ def sampling(bench):
     return mode
 
 def active(arm,r,trial=False):
-    if arm in ('F4','F4ND'):
-        from final_four import update_b
+    from final_four import ARMS as f4_arms, update_b
+    if arm in f4_arms:
         return (True,update_b(r),True)
     if arm=='H2': return (True,False,True)
     if arm=='H3':

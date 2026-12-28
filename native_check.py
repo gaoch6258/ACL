@@ -110,6 +110,12 @@ def check(out,bench,arm,*,inline_round=None):
         from final_two import check_early
         assert inline and meta['size'] in (4,8)
         extra.update(check_early(meta,rows,evaluations))
+        from final_four import SCALES
+        if arm in SCALES:
+            local=[r["ranks"][0]["updates"][0]["local"] for r in rows]
+            assert all(x['future_multiplier']==SCALES[arm] for x in local)
+            assert any(x['param_delta_l2']>0 for x in local)
+            extra.update(future_multiplier=SCALES[arm],a_step_l2=sum(x['param_delta_l2'] for x in local))
         if arm in f3.ARMS:
             assert f3.config(arm,bench,meta['size'])==meta['f3']
             extra.update(f3.check(rows,bench))

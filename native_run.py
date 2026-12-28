@@ -212,7 +212,7 @@ def main():
                     sampling='standard' if bench=='omega6' else 'E3',
                     structural=bench=='omega6',size=8 if large else 4,local_columns=2)
         if slow:
-            meta.update(f4=f4.config(arm,bench,meta['size']),delayed=arm=='F4',
+            meta.update(f4=f4.config(arm,bench,meta['size']),delayed=arm!='F4ND',
                         student_feedback=False,local_columns=2 if bench=='knights' else 0,
                         sampling='E3' if bench in ('knights','crux') else 'standard')
         if arm in f3.ARMS:meta["f3"]=f3.config(arm,bench,meta["size"])
@@ -498,7 +498,16 @@ def main():
             b.model.set_adapter(names[i])
             assert all(v.requires_grad for v in b.params.values())
             train = b.accumulate(rows)
+            track = i == 0 and arm in f4.SCALES
+            if track:
+                before = [v.detach().clone() for v in b.params.values()]
             norm = b.step(comm)
+            if track:
+                delta = torch.stack([(v.detach()-u).square().sum()
+                                     for u,v in zip(before,b.params.values(),strict=True)]).sum().sqrt().item()
+                del before
+                assert math.isfinite(delta)
+                train.update(param_delta_l2=delta, future_multiplier=f4.SCALES[arm])
             assert math.isfinite(norm) and all(
                 map(math.isfinite, b.last_role_norms.values())
             )
