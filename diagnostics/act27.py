@@ -180,7 +180,7 @@ class Captured(Exception):
     pass
 
 
-def block(policy, env, comm, select, memory, r, early=None, capture=False, trace_sink=None,feedback=False,train=None):
+def block(policy, env, comm, select, memory, r, early=None, capture=False, trace_sink=None,feedback=False,train=None,memo=None):
     """Three matrices per block. Replay each with the very same frozen prefix memory."""
     generate = policy.generate
     if getattr(policy,'offline_reference',False):
@@ -270,7 +270,14 @@ def block(policy, env, comm, select, memory, r, early=None, capture=False, trace
                 random.seed(key)
                 np.random.seed(key)
                 torch.manual_seed(key)
-            for i,ans in zip(indices,seeded_children(generate,batch),strict=True):
+            # Same B/C, checkpoint, seed panel, and ordered batch including padding
+            # neighbours. Do not reuse proposals or use a cross-panel cache.
+            execute=generate
+            if memo is not None and role in ('B','C'):
+                assert policy.offline_reference and getattr(policy,'blocked',None) is None
+                def execute(gens):
+                    return memo.draw(role,gens,generate)
+            for i,ans in zip(indices,seeded_children(execute,batch),strict=True):
                 audit.append((role+str(stage),req[i].sample_seed,digest(req[i].prompt),
                               digest([[x[0],x[2]] for x in ans])))
                 out[i]=ans
@@ -408,6 +415,25 @@ def teaching(e,pol,comm,select,learner,snapshot,z,rows,r):
                 G=results['inspired']['gain']-results['self']['gain'],
                 D=results['inspired']['Q']-results['self']['Q'])
 
+class FrozenBatch:
+    """Only one immutable partner pair and one seed panel. No persistent cache."""
+    def __init__(self):
+        self.table={}
+        self.hit=self.miss=0
+    def draw(self,role,gens,generate):
+        assert role in ("B","C") and all(g.n==1 and g.sample_seed is not None for g in gens)
+        key=(role,tuple(g.sample_seed for g in gens))
+        for original,answers in self.table.get(key,()):
+            if original==gens:
+                self.hit+=1
+                return copy.deepcopy(answers)
+        self.miss+=1
+        answers=list(generate(gens))
+        assert len(answers)==len(gens)
+        self.table.setdefault(key,[]).append((copy.deepcopy(gens),copy.deepcopy(answers)))
+        return answers
+
+
 def main(mode,pins,out,stage):
     import torch,explore,native_run as nr
     from rsi.core.config import from_dict
@@ -457,10 +483,10 @@ def main(mode,pins,out,stage):
               stage=stage,cap=CAP,script=sha(Path(__file__)),backend='HF-PEFT',solver_draws=8)
     if (out/'config.json').exists():assert json.loads((out/'config.json').read_bytes())==meta
     else:nr.atomic(out/'config.json',meta)
-    def run(r,fb):
+    def run(r,fb,memo=None):
         rows=[]
         with patch.object(explore,'drop',reference_drop):
-            result=block(pol,e,comm,select,memory,r,feedback=fb,train=rows)
+            result=block(pol,e,comm,select,memory,r,feedback=fb,train=rows,memo=memo)
         z=result['stats']
         assert z['unique']==60 and z['solver_samples']==480 and z['channels']['vd_calls']>0
         assert z['channels'].get('feedback_cells',0)==48*int(fb)
@@ -469,6 +495,7 @@ def main(mode,pins,out,stage):
             result['teaching']=teaching(e,pol,comm,select,group[2],base['actors'][2],z,rows,r)
         return result
     for r in range(100001,100037):
+        memo=FrozenBatch() if mode in ('transfer','feedback') else None
         for a in arms:
             group[0].load_state(candidates[a][0],None)
             for fb in feedbacks:
@@ -477,7 +504,7 @@ def main(mode,pins,out,stage):
                     x=json.loads(file.read_bytes())
                 else:
                     t=time.monotonic()
-                    x=run(r,fb)
+                    x=run(r,fb,memo)
                     if r in (100001,100014,100027):
                         y=run(r,fb)
                         assert digest(x)==digest(y),'full paired replay mismatch'
@@ -491,6 +518,7 @@ def main(mode,pins,out,stage):
                 nr.atomic(out/'progress.json',dict(blocks=len(files),target=36*len(arms)*len(feedbacks),updated=time.time(),
                     stage=stage,mode=mode,seconds=x['seconds'],replay=True))
                 print('ACT27',file.name,len(files),x['seconds'],flush=True)
+        if memo is not None:print('BATCH_REUSE',r,memo.hit,memo.miss,flush=True)
         if mode=='teach' and r==100003:assert any(n>0 for n in norms)
     nr.atomic(out/'complete.json',files)
 
