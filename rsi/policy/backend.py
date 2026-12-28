@@ -153,6 +153,7 @@ class VLLMBackend(Backend):
         # The C matrices are still three logical calls of 16, each with its original seeds.
         combined = stream and len(requests) == 48
         prompts, params = [], []
+        owners, physical = [], []
         for i, r in enumerate(requests):
             if combined and i in (16, 32):
                 self.calls += 1
@@ -169,11 +170,20 @@ class VLLMBackend(Backend):
                 kw.update(temperature=r.temperature, top_p=1.0, top_k=-1)
             if r.allowed_ids is not None:
                 kw.update(allowed_token_ids=r.allowed_ids, min_tokens=r.fixed_length, max_tokens=r.fixed_length)
-            prompts.append(TokensPrompt(prompt_token_ids=r.prompt_ids))
-            params.append(SamplingParams(**kw))
+            count = kw["n"]
+            if count>U:
+                assert U==8 and not stream and count==16 and r.allowed_ids is not None and not r.greedy
+            for offset in range(0,count,U):
+                from dataclasses import replace
+                n=min(count-offset,U)
+                seed=kw["seed"] if not offset else (kw["seed"] ^ 0x40000000)
+                prompts.append(TokensPrompt(prompt_token_ids=r.prompt_ids))
+                params.append(SamplingParams(**dict(kw,n=n,seed=seed)))
+                physical.append(r if count==n else replace(r,n=n))
+                owners.append(i)
         if self.native:
             self.check_preemption()
-            spans = native_spans(requests)
+            spans = native_spans(physical)
         else:
             spans = [(0,len(prompts))]
         outs=[]
@@ -194,8 +204,12 @@ class VLLMBackend(Backend):
             outs.extend(self.llm.generate(prompts[start:end], params[start:end], lora_request=self.lora, use_tqdm=False))
             if self.native:
                 self.check_preemption()
-        assert len(outs)==len(requests)
-        return [[Sample(list(c.token_ids), c.finish_reason == 'length') for c in o.outputs] for o in outs]
+        assert len(outs)==len(physical)
+        merged=[[] for _ in requests]
+        for i,o in zip(owners,outs,strict=True):
+            merged[i].extend(Sample(list(c.token_ids),c.finish_reason=='length') for c in o.outputs)
+        assert all(len(g)==r.n for g,r in zip(merged,requests,strict=True))
+        return merged
 
     def sleep(self):
         self.llm.sleep(level=1)

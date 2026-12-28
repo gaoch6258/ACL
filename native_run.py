@@ -242,8 +242,14 @@ def main():
             old = json.loads((out / "config.json").read_text())
             if old != meta:
                 from omega_release import validate_previous
-                assert formal and arm in oe.ARMS
-                validate_previous(old,meta)
+                if U==8 and arm=="F4ND" and bench=="erdos":
+                    expected=dict(meta["sources"])
+                    expected.update({"native_run.py":"d591b189266a46087946e56bdf46195e5a649c1923187178ce45a640a6eacc81","rsi/policy/backend.py":"64351060c1fc7e37caff54c1ca17bef44483322449b1e1b7519292ae867fda15"})
+                    assert old==dict(meta,sources=expected) and not (out/"rounds").exists()
+                    assert (out/"ckpt/LATEST").read_text().strip()=="round-000000.pt"
+                else:
+                    assert formal and arm in oe.ARMS
+                    validate_previous(old,meta)
                 previous = old
         else:
             atomic(out / "config.json", meta)
@@ -333,7 +339,11 @@ def main():
         print("INA_FORK",r,q,meta["fork"],flush=True)
     if resume:
         assert initial == saved_digests
-        if previous and state_meta_old:
+        if previous and U==8:
+            assert q==r==0 and not pending and len(history)==1
+            from native_check import verify
+            verify(out,0)
+        elif previous and state_meta_old:
             from omega_release import archive_boundary
             archive_boundary(out,resume,previous,meta,r,q,initial)
         atomic(out/"resume.json",dict(round=r,questions=q,digests=initial))
