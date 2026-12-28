@@ -141,7 +141,8 @@ def main():
     arm=os.environ["INA_ARM"]
     import omega_edits as oe
     graph_h=bench=="erdos" and arm.startswith("H")
-    assert graph_h==(os.getenv("INA_ERDOS_40G")=="1")
+    compact=graph_h or arm.startswith("F4")
+    assert compact==(os.getenv("INA_ERDOS_40G")=="1")
     import final_three as f3, final_four as f4
     slow=arm in f4.ARMS
     from final_two import ARMS as finals
@@ -174,10 +175,10 @@ def main():
             "policy.train_token_budget=3072" if large or graph_h else "policy.train_token_budget=4096",
             "policy.dtype=bf16",
             "policy.sleep_between_phases=false",
-            "policy.gpu_memory_utilization=0.68" if graph_h else
+            "policy.gpu_memory_utilization=0.68" if compact else
             "policy.gpu_memory_utilization=0.50" if large else "policy.gpu_memory_utilization=0.44",
             "policy.prefix_caching=false",
-            "policy.gradient_checkpointing=true" if large or graph_h else "policy.gradient_checkpointing=false",
+            "policy.gradient_checkpointing=true" if large or compact else "policy.gradient_checkpointing=false",
             "policy.lr=0.00001",
             f"run.question_budget={budget}",
             "run.seed=17",
@@ -212,7 +213,7 @@ def main():
                     sampling='standard' if bench=='omega6' else 'E3',
                     structural=bench=='omega6',size=8 if large else 4,local_columns=2)
         if slow:
-            meta.update(f4=f4.config(arm,bench,meta['size']),delayed=arm=='F4',
+            meta.update(head_chunk=512,kv_blocks=6400,f4=f4.config(arm,bench,meta['size']),delayed=arm in ('F4','F4SHUF','F4ABS'),
                         student_feedback=False,local_columns=2 if bench=='knights' else 0,
                         sampling='E3' if bench in ('knights','crux') else 'standard')
         if arm in f3.ARMS:meta["f3"]=f3.config(arm,bench,meta["size"])
@@ -248,7 +249,7 @@ def main():
         b.role_shares={ROLES[i]:1.} if special else dict(inspire=.25,problem=.25,answer=.50)
     if is_h:
         group[0].keep_zero_kl=True
-    if graph_h:
+    if compact:
         for actor in group:actor.HEAD_CHUNK=meta["head_chunk"]
         torch.cuda.empty_cache()
     policy=BasePolicy(pc,seed=17,learner=group[0])

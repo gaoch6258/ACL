@@ -2,7 +2,7 @@
 # GPU (nvidia-smi index) BENCH RUN_ROOT ARM. For noncontiguous CUDA ordinals set INA_DEVICE.
 set -euo pipefail
 umask 077
-[[ $# == 4 && $1 =~ ^[0-9]+$ && $3 == /* && $4 =~ ^(V[1-7]|E[1-6]|O[1-7]|H[0-5]|H0F|F2|F2ND|F3|F4|F4ND)$ ]]
+[[ $# == 4 && $1 =~ ^[0-9]+$ && $3 == /* && $4 =~ ^(V[1-7]|E[1-6]|O[1-7]|H[0-5]|H0F|F2|F2ND|F3|F4|F4ND|F4IMM|F4SHUF|F4ABS|F4SELF)$ ]]
 gpu=$1 bench=$2 arm=$4
 case "$bench" in crux|omega6) ;; knights|erdos) [[ $arm != V7 ]];; *) exit 2;; esac
 cd "$(dirname "$0")"
@@ -13,7 +13,7 @@ size=4
 if [[ $arm == F2* || $arm == F3 || $arm == F4* ]]; then
     size=${INA_F_SIZE:?Specify 4 or 8}
     [[ $size == 4 || $size == 8 ]]
-    [[ $arm != F4ND || ( $size == 4 && $bench == crux ) ]]
+    [[ $arm != F4* || $size == 4 ]]
     [[ $arm != F3 || $size == 4 ]]
     [[ $arm != F2ND || ( $size == 4 && ( $bench == knights || $bench == crux ) ) ]]
     [[ ${INA_TRIAL_ONLY:-0} == 0 && -z ${INA_H_WARM:-} && -z ${INA_H_FORK_ROUND:-} ]]
@@ -31,7 +31,7 @@ if [[ $bench == erdos && $arm == H* ]]; then
     export TMPDIR="$RSI_NODE_CACHE/tmp"
     mkdir -p "$TMPDIR"
 else
-    unset INA_ERDOS_40G
+    if [[ $arm == F4* ]]; then export INA_ERDOS_40G=1;else unset INA_ERDOS_40G;fi
 fi
 export INA_MODEL="$RSI_NODE_CACHE/models/Qwen3-${size}B-Base"
 [[ -s "$INA_MODEL/model.safetensors.index.json" && -x "$NATIVE_ENV/bin/python" ]]

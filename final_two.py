@@ -55,7 +55,7 @@ def check_early(meta, rows, evaluations):
     bench=meta['config']['env']['name']
     bands=BANDS[bench]
     slow=meta['arm'] in f4.ARMS
-    assert meta['delayed']==(meta['arm'] not in ('F2ND','F4ND'))
+    assert meta['delayed']==(meta['arm'] not in ('F2ND','F4ND','F4SELF','F4IMM'))
     assert len(evaluations)==1
     scores=evaluations[0]['agents']['C']
     if bench=='omega6':
@@ -80,7 +80,7 @@ def check_early(meta, rows, evaluations):
         assert len(a)==12
         for t in a:
             assert abs(t['future']-(t['treated']-t['control']))<1e-8
-            if not meta['delayed']:
+            if not meta['delayed'] and meta['arm']!='F4IMM':
                 assert t['adv']==(-.5 if t['copy'] else 0.)
             signals+=int(not t['copy'] and t['adv']!=0)
         edits=[(g['chain'],t) for g in row['sets'] if g['role']=='problem' for t in g['items']]
@@ -106,6 +106,7 @@ def check_early(meta, rows, evaluations):
             assert 0<local<=24 and ch['feedback_cells']==48
             assert ch['feedback_source_round']==i-len(bands)
             assert all(t['draft_source_round'] in (0,i-len(bands)) for k,t in edits)
+    if meta['arm'] in f4.ablation28.ARMS:f4.ablation28.verify(meta['arm'],rows)
     assert signals or not meta['delayed']
     assert sum(r['channels']['h_complete_mixed'] for r in rows)>0
     return dict(groups=60*len(rows),sources=meta['sources'],mode=meta['sampling'],

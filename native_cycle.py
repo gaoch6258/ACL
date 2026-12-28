@@ -209,7 +209,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
         # No answers to drafts are shown. All four edits of a column use the same draft and quota.
         if cross:
             permutation=rng.sample(range(4),4)
-            jobs=[batch(author,j,[] if permutation[row]==col else [x],draft)
+            jobs=[batch(author,j,[] if permutation[row]==col or arm=='F4SELF' else [x],draft)
                   for row,x in enumerate(source["items"])
                   for col,draft in enumerate(drafts[j]["items"])]
             if (arm=='F3' or slow) and e.name=='knights':
@@ -221,6 +221,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
                     choices=[v for h in hist[j] or [d] for v in seven.motifs(e.name,h["obj"])]
                     mask=aux.choice(choices)
                     for cell in jobs[c::4]:cell["avoid"]=mask
+            if slow:channels['inspired_inputs']+=sum(bool(jb['prior']) for jb in jobs)
             propose(author,jobs)
             rows=[]
             for row in range(4):
@@ -261,10 +262,10 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
         credit("A3",items)
         errors=b["errors"]
         if row is None:
-            ds=[t["future"] for t in items]
+            ds=[t.get('credit_value',t['future']) for t in items]
             # No within-set recentering of the contrast. The RMS uses past rounds only.
             scale=math.sqrt(getattr(memory,"future_ms",0.25)+1e-6)
-            live=max(ds)-min(ds)>1e-9
+            live=arm=='F4SHUF' or max(ds)-min(ds)>1e-9
             adv=[(-0.5 if t["copy"] else (d/scale if live else 0.)) for t,d in zip(items,ds)]
             if arm in higher.NO_DELAY:
                 adv=[-0.5 if t["copy"] else 0. for t in items]
@@ -285,7 +286,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
         for (p,ids,allowed),z in zip([t["seq"] for t in items]+errors,adv,strict=True):
             samples[b["i"]].append(TrainSample(p,ids,z,1/len(adv),allowed,role))
         fields="obj key hits complete_hits complete_mixed raw_q utility direct_hits solver truncated edit_code prelude_depth wrong copy dup reference_similarity adv future control treated col self_edit draft_key draft_source_round target line parent depth mask mask_result weights held gain before after paired q_future name_seed".split()
-        if slow:fields+=['attempt','reward']
+        if slow:fields+=['attempt','reward','credit_idx','credit_value']
         records.append(dict(chain=chain,row=row,role=role,author=b["i"],trained_rejects=len(errors),
                             items=[{k:t[k] for k in fields if k in t} for t in items]))
 
@@ -299,7 +300,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             assert all(controls[c]["solver"]==b["items"][c]["solver"] and
                        controls[c]["author"]==b["i"] for c in ids)
             x=first[k]["items"][l]
-            if (arm=='F3' or slow) and e.name=='crux':
+            if (arm=='F3' or slow) and e.name=='crux' and arm!='F4SELF':
                 # Count identical adoption opportunities for the inspired edit and its same-draft control.
                 from final_three import ops
                 for col in ids:
@@ -320,9 +321,14 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
                     channels["paired"]+=1
             future.append(x["future"])
             log_and_train(b,k,l)
-        log_and_train(first[k],k,None)
-    memory.future_ms=.95*getattr(memory,"future_ms",.25)+.05*mean([d*d for d in future])
+        if arm not in final_two.f4.ablation28.ARMS:log_and_train(first[k],k,None)
+    scale_values=future
+    if arm in final_two.f4.ablation28.ARMS:
+        scale_values=final_two.f4.ablation28.assign(arm,r,first)
+        for k in range(3):log_and_train(first[k],k,None)
+    memory.future_ms=.95*getattr(memory,"future_ms",.25)+.05*mean([d*d for d in scale_values])
     for t in seen:
+        if arm=="F4SELF" and t["solver"]==1:continue
         s=t["sig"]
         memory.add(topic,(s[0],s[1]),(topic,s[2]),t["obj"],t["hits"],r)
         if arm=="V1":

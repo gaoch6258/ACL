@@ -6,7 +6,7 @@ from rsi.train.local_ckpt import atomic, sha
 ARMS={f'H{i}':(True,False,True) for i in range(6)}
 ARMS['H0F']=ARMS['H0']
 ERDOS=('H0','H1','H5','H0F')
-NO_DELAY=('H0','H0F','F2ND','F4ND')
+NO_DELAY=('H0','H0F','F2ND','F4ND','F4SELF')
 FEEDBACK=('H5','H0F','F2','F2ND')
 BETA=0.02  # pilot value, per generated token, same objective units as the base KL
 WARM=int(os.environ.get('INA_H_FORK_ROUND','100'))
@@ -31,7 +31,7 @@ def sampling(bench):
     return mode
 
 def active(arm,r,trial=False):
-    if arm in ('F4','F4ND'):
+    if arm.startswith('F4'):
         from final_four import update_b
         return (True,update_b(r),True)
     if arm=='H2': return (True,False,True)
