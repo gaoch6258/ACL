@@ -6,7 +6,7 @@ from rsi.train.local_ckpt import atomic, sha
 ARMS={f'H{i}':(True,False,True) for i in range(6)}
 ARMS['H0F']=ARMS['H0']
 ERDOS=('H0','H1','H5','H0F')
-NO_DELAY=('H0','H0F','F2ND')
+NO_DELAY=('H0','H0F','F2ND','F4ND')
 FEEDBACK=('H5','H0F','F2','F2ND')
 BETA=0.02  # pilot value, per generated token, same objective units as the base KL
 WARM=int(os.environ.get('INA_H_FORK_ROUND','100'))
@@ -31,6 +31,9 @@ def sampling(bench):
     return mode
 
 def active(arm,r,trial=False):
+    if arm in ('F4','F4ND'):
+        from final_four import update_b
+        return (True,update_b(r),True)
     if arm=='H2': return (True,False,True)
     if arm=='H3':
         ac=(r!=2) if trial else ((r-WARM-1)//20)%2==0
@@ -120,7 +123,7 @@ def pin(out,r,meta,*,snapshot=None):
     assert sha(p)==digest
     report=dict(round=r,questions=r*60,sha256=digest,bench=meta['config']['env']['name'],
                 arm=meta['arm'],mode=meta['sampling'],zero=read((out if meta.get('acceptance_rounds') else out.parent/'trial')/'zero.json'))
-    if r==WARM and report['bench']!='erdos' and not meta['arm'].startswith(('F2','F3')):
+    if r==WARM and report['bench']!='erdos' and not meta['arm'].startswith(('F2','F3','F4')):
         assert meta['arm']=='H0'
         bands={}
         for i in range(r-19,r+1):

@@ -31,6 +31,8 @@ AG = range(3)
 def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None):
     cross,gap,special = ARMS[arm]
     final = arm in final_two.ARMS
+    slow = arm in final_two.f4.ARMS
+    replay = final and (not slow or e.name=='knights')
     assert comm.world == 1 and remaining >= 60
     bands = BANDS[e.name]
     band = bands[(r-1)%len(bands)]
@@ -48,13 +50,13 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
     channels,reasons = Counter(), Counter()
     seen,records = [],[]
     samples = [[] for _ in AG]
-    feedback=getattr(memory,"h_feedback",{}).get(topic) if arm in higher.FEEDBACK or final else None
+    feedback=getattr(memory,"h_feedback",{}).get(topic) if arm in higher.FEEDBACK or (final and not slow) else None
     def batch(i,slot,prior=(),draft=None):
         refs = hist[slot]
         anchors = [dict(obj=x["obj"],sig=signature(e.name,x["obj"])) for x in refs] + list(prior)
         b = dict(i=i,prior=list(prior),refs=refs,anchors=anchors,items=[],errors=[],
                  goal=GAP_GOAL if gap and (not special or i==1) else GOAL)
-        if arm=='F3' and e.name=='knights':
+        if (arm=='F3' or slow) and e.name=='knights':
             b['name_seed']=180000+16*r+4*i+slot
         if draft is not None:
             b.update(width=1,draft=draft["obj"])
@@ -93,7 +95,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
         if special and i==1:
             sampler=higher.sampling(e.name) if arm in higher.ARMS else explore.sampling(arm)
             if final:
-                sampler='standard' if e.name=='omega6' else 'E3'
+                sampler='standard' if e.name=='omega6' or (slow and e.name=='erdos') else 'E3'
             b_call+=1
         fill(policy,e,mode,band,i,bs,reasons,channels,sampler,1700000+10*r+b_call)
         assert all(len(b["items"])==b.get("width",4) for b in bs)
@@ -161,7 +163,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
     if special:
         propose(0,first)
         drafts=[batch(1,j) for j in AG]
-        if final:
+        if replay:
             final_two.seed(memory,topic,drafts,r)
         propose(1,drafts)
         if final:
@@ -210,7 +212,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             jobs=[batch(author,j,[] if permutation[row]==col else [x],draft)
                   for row,x in enumerate(source["items"])
                   for col,draft in enumerate(drafts[j]["items"])]
-            if arm=='F3' and e.name=='knights':
+            if (arm=='F3' or slow) and e.name=='knights':
                 from final_three import name_seed
                 for index,job in enumerate(jobs):
                     job['name_seed']=name_seed(r,k,index%4)
@@ -283,6 +285,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
         for (p,ids,allowed),z in zip([t["seq"] for t in items]+errors,adv,strict=True):
             samples[b["i"]].append(TrainSample(p,ids,z,1/len(adv),allowed,role))
         fields="obj key hits complete_hits complete_mixed raw_q utility direct_hits solver truncated edit_code prelude_depth wrong copy dup reference_similarity adv future control treated col self_edit draft_key draft_source_round target line parent depth mask mask_result weights held gain before after paired q_future name_seed".split()
+        if slow:fields+=['attempt','reward']
         records.append(dict(chain=chain,row=row,role=role,author=b["i"],trained_rejects=len(errors),
                             items=[{k:t[k] for k in fields if k in t} for t in items]))
 
@@ -296,7 +299,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             assert all(controls[c]["solver"]==b["items"][c]["solver"] and
                        controls[c]["author"]==b["i"] for c in ids)
             x=first[k]["items"][l]
-            if arm=='F3' and e.name=='crux':
+            if (arm=='F3' or slow) and e.name=='crux':
                 # Count identical adoption opportunities for the inspired edit and its same-draft control.
                 from final_three import ops
                 for col in ids:
@@ -326,7 +329,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             memory.data[topic,s[2]].update(line=t["line"],depth=t["depth"])
     if arm in oe.FEEDBACK:
         oe.remember(memory,band,seen,r)
-    if final:
+    if replay:
         final_two.remember(memory,topic,matrices,r)
     if arm in higher.ARMS or final:
         if not hasattr(memory,"h_feedback"):memory.h_feedback={}

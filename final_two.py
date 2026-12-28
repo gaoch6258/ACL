@@ -1,9 +1,10 @@
 """F2 and the matched no-delayed-credit control. Only prior training outcomes are retained."""
 import random
 
+import final_four as f4
 import final_three as f3
 
-ARMS = ('F2', 'F2ND') + f3.ARMS
+ARMS = ('F2', 'F2ND') + f3.ARMS + f4.ARMS
 
 def remember(memory, topic, matrices, r):
     if not hasattr(memory, 'f2_cases'):
@@ -53,7 +54,8 @@ def check_early(meta, rows, evaluations):
     from field_budget import BANDS
     bench=meta['config']['env']['name']
     bands=BANDS[bench]
-    assert meta['delayed']==(meta['arm']!='F2ND')
+    slow=meta['arm'] in f4.ARMS
+    assert meta['delayed']==(meta['arm'] not in ('F2ND','F4ND'))
     assert len(evaluations)==1
     scores=evaluations[0]['agents']['C']
     if bench=='omega6':
@@ -70,6 +72,8 @@ def check_early(meta, rows, evaluations):
         assert all(x['peak']==24 and x['tokens']>0 for x in row['stream'])
         if bench=='omega6':
             assert ch['edits_masked']==ch['edits_draws']==96
+        elif slow and bench=='erdos':
+            assert ch.get('vd_samples',0)==0
         else:
             assert ch['vd_samples']>0 and ch['vd_calls']>0
         a=[t for g in row['sets'] if g['role']=='inspire' for t in g['items']]
@@ -87,7 +91,15 @@ def check_early(meta, rows, evaluations):
                 assert len(xs)==4 and sum(t['self_edit'] for t in xs)==1
                 assert len({(x['draft_key'],x['draft_source_round']) for x in xs})==1
         local=sum(int(t['draft_source_round']>0) for k,t in edits)
-        assert ch.get('local_feedback_cells',0)==local
+        assert ch.get('local_feedback_cells',0)==(0 if slow else local)
+        if slow:
+            assert row['f4']['update_b'] and not ch.get('feedback_cells')
+            if bench=='knights':
+                from final_three import name_seed
+                assert all(t['name_seed']==name_seed(i,k,t['col']) for k,t in edits)
+                if i>len(bands):assert 0<local<=24
+            else:assert not local
+            continue
         if i<=len(bands):
             assert not local and not ch.get('feedback_cells')
         else:

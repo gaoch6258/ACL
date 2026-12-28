@@ -142,7 +142,8 @@ def main():
     import omega_edits as oe
     graph_h=bench=="erdos" and arm.startswith("H")
     assert graph_h==(os.getenv("INA_ERDOS_40G")=="1")
-    import final_three as f3
+    import final_three as f3, final_four as f4
+    slow=arm in f4.ARMS
     from final_two import ARMS as finals
     final=arm in finals
     if final:
@@ -210,6 +211,10 @@ def main():
                     trial_required=False,acceptance_rounds=[3,10],rollout='bounded-u24',
                     sampling='standard' if bench=='omega6' else 'E3',
                     structural=bench=='omega6',size=8 if large else 4,local_columns=2)
+        if slow:
+            meta.update(f4=f4.config(arm,bench,meta['size']),delayed=arm=='F4',
+                        student_feedback=False,local_columns=2 if bench=='knights' else 0,
+                        sampling='E3' if bench in ('knights','crux') else 'standard')
         if arm in f3.ARMS:meta["f3"]=f3.config(arm,bench,meta["size"])
         if bench=='erdos':
             meta['erdos_sha256']=hashlib.sha256((Path(data)/'test.jsonl').read_bytes()).hexdigest()
@@ -443,7 +448,7 @@ def main():
         assess()
     def pin_if_due():
         if not (is_h and formal and not pending): return
-        if (r%100==0 if graph_h or final else (r in (300,500) or (r==0 if omega_h else r==higher.WARM and arm=="H0"))):
+        if (r in f4.PINS if slow else r%100==0 if graph_h or final else (r in (300,500) or (r==0 if omega_h else r==higher.WARM and arm=="H0"))):
             mirror.flush()
             higher.pin(out,r,meta)
     def validate_inline():
@@ -484,7 +489,9 @@ def main():
             if higher.boundary(r,formal) or not hasattr(group[1],"stage_anchor"):
                 group[1].stage_anchor={k:v.to("cuda") for k,v in stage_ref.items()}
             group[1].stage_beta=higher.BETA
-        frozen={i:higher.state_digest(b) for i,b in enumerate(group) if not active[i] and not formal}
+        frozen={i:higher.state_digest(b) for i,b in enumerate(group) if not active[i] and (not formal or (slow and f4.boundary(r+1)))}
+        opening=slow and active[1] and f4.boundary(r+1)
+        if opening:before_b=higher.state_digest(group[1])
         def update(i,rows):
             assert updates[i] is None
             b=group[i]
@@ -538,6 +545,13 @@ def main():
             stats["b_stage_beta"]=getattr(group[1],'stage_beta',0.)
             b_local=updates[1]['local']
             assert ('stage_kl' in b_local)==(r%f3.CYCLE>=f3.OPEN and b_local['tokens']>0)
+        if slow:
+            assert bool(updates[1].get('frozen'))== (not active[1])
+            stats['f4']=f4.summary(stats,bench,r+1)
+            if opening:
+                assert higher.state_digest(group[1])!=before_b
+                stats['f4']['resumed_update_verified']=True
+            if frozen:stats['f4']['freeze_verified']=True
         stale = (
             stale + 1
             if not any(b["norm"] for b in updates) or not stats["mixed"]
@@ -592,6 +606,7 @@ def main():
             raise RuntimeError("eight consecutive rounds without usable signal")
         if (
             pending
+            or (slow and r in f4.PINS)
             or r % cfg.run.save_every == 0
             or halted
             or r == limit
