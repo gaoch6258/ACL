@@ -3,17 +3,23 @@ from collections import Counter
 from statistics import fmean
 import math
 
-ARMS = ('F4', 'F4ND')
+ARMS = ('F4', 'F4ND', 'F4U')
 PINS = sorted(set(range(0,501,25)) | {1,40,41,76,77,80,81})
-def update_b(step):
+# 44 additional updates at 10/11-round spacing. The offset balances the five bands.
+EVEN=tuple(46+10*i+(20*i+3)//43 for i in range(44))
+def update_b(step,arm='F4'):
     assert 1 <= step <= 500
+    if arm=="F4U":return step<=40 or step in EVEN
     return step <= 40 or (step-1)%40 >= 36
 
-def boundary(step):
-    return step > 1 and update_b(step) != update_b(step-1)
+def boundary(step,arm='F4'):
+    return step > 1 and update_b(step,arm) != update_b(step-1,arm)
 
 def config(arm,bench,size):
     assert arm in ARMS and size in (4,8)
+    if arm=='F4U':
+        assert bench=='knights' and size==4
+        return dict(warm=40,even_rounds=list(EVEN),total_b=84,pins=PINS,revision='paired_names_history')
     assert arm=='F4' or (bench=='crux' and size==4)
     return dict(warm=40,cycle=40,slow_updates=4,total_b=84,pins=PINS,
                 revision=dict(knights='paired_names_history',crux='E3',erdos='free',omega6='structural')[bench])
@@ -34,7 +40,7 @@ def summary(stats,bench,step):
     assert (treated['n'],control['n'])==(36,12)
     delta=treated['q']-control['q']
     assert math.isclose(delta,stats['h_D'],abs_tol=1e-7)
-    out=dict(update_b=update_b(step),transition=boundary(step),treated=treated,control=control,
+    out=dict(update_b=update_b(step,stats['arm']),transition=boundary(step,stats['arm']),treated=treated,control=control,
              delta=delta,signal=sum(not t['copy'] and bool(t['adv']) for t in a),
              positive=sum(t['future']>0 for t in a),negative=sum(t['future']<0 for t in a),
              a_adv_rms=math.sqrt(fmean(t['adv']**2 for t in a)))

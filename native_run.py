@@ -212,7 +212,7 @@ def main():
                     sampling='standard' if bench=='omega6' else 'E3',
                     structural=bench=='omega6',size=8 if large else 4,local_columns=2)
         if slow:
-            meta.update(f4=f4.config(arm,bench,meta['size']),delayed=arm=='F4',
+            meta.update(f4=f4.config(arm,bench,meta['size']),delayed=arm!='F4ND',
                         student_feedback=False,local_columns=2 if bench=='knights' else 0,
                         sampling='E3' if bench in ('knights','crux') else 'standard')
         if arm in f3.ARMS:meta["f3"]=f3.config(arm,bench,meta["size"])
@@ -489,8 +489,8 @@ def main():
             if higher.boundary(r,formal) or not hasattr(group[1],"stage_anchor"):
                 group[1].stage_anchor={k:v.to("cuda") for k,v in stage_ref.items()}
             group[1].stage_beta=higher.BETA
-        frozen={i:higher.state_digest(b) for i,b in enumerate(group) if not active[i] and (not formal or (slow and f4.boundary(r+1)))}
-        opening=slow and active[1] and f4.boundary(r+1)
+        frozen={i:higher.state_digest(b) for i,b in enumerate(group) if not active[i] and (not formal or (slow and f4.boundary(r+1,arm)))}
+        opening=slow and active[1] and f4.boundary(r+1,arm)
         if opening:before_b=higher.state_digest(group[1])
         def update(i,rows):
             assert updates[i] is None

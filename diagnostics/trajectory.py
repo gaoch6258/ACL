@@ -4,7 +4,8 @@ from pathlib import Path
 from unittest.mock import patch
 from collections import Counter
 from statistics import fmean
-from diagnostics.paired import load_pin,block,digest,nc,sha
+from diagnostics.paired import load_pin,digest,nc,sha
+from diagnostics.inspiration import block,matched
 from rsi.core.config import from_dict
 
 def summarize(blocks):
@@ -60,7 +61,9 @@ def main(root,candidate,output):
         return original(*args[:-1],p0['arm'])
     output.mkdir(parents=True,exist_ok=True)
     n=20 if name=='knights' else 16
-    script=sha(Path(__file__))
+    script=digest([sha(Path(__file__)),sha(Path(__file__).with_name("inspiration.py"))])
+    refs=output/"reference"
+    refs.mkdir(exist_ok=True)
     with patch.object(nc,'cycle',paired):
         for stage in range(0,501,100):
             state,p=load_pin(root/'pins'/f'r{stage}')
@@ -77,14 +80,15 @@ def main(root,candidate,output):
             for i in range(n):
                 r=100001+i
                 dest=folder/f'{r}.json'
-                def evaluate():
-                    z=block(pol,e,comm,router.select,base['memory'],r)
+                def evaluate(tape):
+                    z=block(pol,e,comm,router.select,base['memory'],r,tape)
                     assert pol.backend.check_preemption()==0
                     return z
                 if dest.exists():z=json.loads(dest.read_text())
                 else:
-                    z=evaluate()
-                    if i==0:assert digest(evaluate())==digest(z),'replay mismatch'
+                    key=dict(script=script,partner=p0['sha256'],block=r)
+                    z=matched(evaluate,refs/f'{r}.json',stage,key,nr.atomic)
+                assert z['scoring_verified'] and z['fixed_tape']
                 assert z['block']==r and z['control']==controls.setdefault(i,z['control']),'control drift'
                 if not dest.exists():nr.atomic(dest,z)
                 batch.append(z['stats'])

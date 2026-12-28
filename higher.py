@@ -31,9 +31,9 @@ def sampling(bench):
     return mode
 
 def active(arm,r,trial=False):
-    if arm in ('F4','F4ND'):
+    if arm in ('F4','F4ND','F4U'):
         from final_four import update_b
-        return (True,update_b(r),True)
+        return (True,update_b(r,arm),True)
     if arm=='H2': return (True,False,True)
     if arm=='H3':
         ac=(r!=2) if trial else ((r-WARM-1)//20)%2==0

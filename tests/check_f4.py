@@ -29,7 +29,7 @@ def run(bench,arm):
             z.update(h_active=[True]*3,cuda_peak_allocated=10,stream=[dict(groups=n,peak=24,tokens=10) for n in (12,48)])
             rows.append(json.loads(json.dumps(z)))
     ev=dict(test_in=dict(total=600),test_out=dict(total=300)) if bench=='omega6' else dict(total=dict(knights=500,crux=800,erdos=296)[bench])
-    meta=dict(arm=arm,delayed=arm=='F4',config=dict(env=dict(name=bench)),sources={},sampling='E3')
+    meta=dict(arm=arm,delayed=arm!='F4ND',config=dict(env=dict(name=bench)),sources={},sampling='E3')
     for n in (3,10):
         final_two.check_early(meta,rows[:n],[dict(agents=dict(C=ev))])
     print(bench,arm,'ok',flush=True)
@@ -41,3 +41,9 @@ assert higher.active('F4',77)==(True,True,True)
 for bench in BANDS:
     x=run(bench,'F4')
     if bench=='crux':assert x==run(bench,'F4ND')
+    if bench=='knights':assert x==run(bench,'F4U')
+from collections import Counter
+u=[i for i in range(1,501) if higher.active('F4U',i)[1]]
+assert u[:40]==list(range(1,41)) and len(u)==84 and u[-1]==496
+assert sorted(Counter(x%5 for x in u).values())==[16,17,17,17,17]
+assert {b-a for a,b in zip(u[40:],u[41:])}=={10,11}
