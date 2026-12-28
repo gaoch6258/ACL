@@ -68,8 +68,11 @@ def main(root,candidate,output):
             assert p['arm'] in ('F2','F2ND')
             if stage==0:arm=p['arm']
             assert arm==p['arm']
-            for key in ('sources','versions','size','seeds','config','rollout','sampling'):
-                assert state['meta'][key]==base['meta'][key],key
+            def protocol(m):
+                assert m['delayed']==(m['arm']=='F2')
+                return {k:(dict(v,name='crux') if k=='config' else v)
+                        for k,v in m.items() if k not in ('arm','delayed')}
+            assert protocol(state['meta'])==protocol(base['meta']), 'training protocol mismatch'
             group[0].load_state(state['actors'][0]['adapter'],None)
             del state
             router.publish(stage+1)
