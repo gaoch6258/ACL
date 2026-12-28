@@ -97,6 +97,7 @@ def block(policy, env, comm, select, memory, r, tape=None):
             return replace(g,sample_seed=seed+1000*stage+16*idx+attempts[idx])
 
         def run(group):
+            tape.section={1:'origin',2:'draft'}.get(stage)
             tape.fixed=(stage==2 or (stage>=3 and not group[0]["prior"]))
             prop.fill(p,e,mode,band,agent,group,reasons,stats,sampler,mask_seed)
             for b in group:
@@ -133,7 +134,7 @@ def block(policy, env, comm, select, memory, r, tape=None):
             solves+=1
         out=[None]*len(req)
         for indices in parts:
-            if role!='proposals':tape.fixed=(role=='C' and indices==parts[0])
+            if role!='proposals':tape.section=None;tape.fixed=(role=='C' and indices==parts[0])
             results=tape.generate(generate,[req[i] for i in indices],role,stage)
             for i,ans in zip(indices,results,strict=True):
                 out[i]=ans
