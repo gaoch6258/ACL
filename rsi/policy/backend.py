@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+U = 8 if os.environ.get("INA_24GB")=="1" else 24
 import random
 from dataclasses import dataclass
 from typing import Callable, Sequence
@@ -38,10 +39,10 @@ def bounded_rollout(engine, prompts, params, lora, counter, check):
     i = 0
     used = peak = refills = 0
     while i < len(params) or live:
-        while i < len(params) and used + params[i].n <= 24:
+        while i < len(params) and used + params[i].n <= U:
             name = str(next(counter))
             n = params[i].n
-            assert 1 <= n <= 24 and name not in live
+            assert 1 <= n <= U and name not in live
             engine.add_request(name, prompts[i], params[i], lora_request=lora)
             live[name] = (i, n)
             used += n
@@ -63,8 +64,8 @@ def bounded_rollout(engine, prompts, params, lora, counter, check):
                 assert 0 <= now <= old
                 used -= old - now
                 live[out.request_id] = (j, now)
-        assert 0 <= used <= 24
-        if i < len(params) and used + params[i].n <= 24:
+        assert 0 <= used <= U
+        if i < len(params) and used + params[i].n <= U:
             refills += int(used > 0)
             check()
     check()
@@ -98,11 +99,11 @@ class VLLMBackend(Backend):
         extra = {}
         if self.native:
             assert not prefix_caching and max_model_len == 4096 and dtype=="bfloat16"
-            extra.update(max_num_seqs=24, tensor_parallel_size=1)
+            extra.update(max_num_seqs=U, tensor_parallel_size=1)
             if os.getenv("INA_ERDOS_40G")=="1":
                 # Reserve 6400 blocks (14.0625 GiB), more than 24 full contexts.
                 # Limit excess KV allocation so the co-resident learner has workspace.
-                extra.update(block_size=16,num_gpu_blocks_override=6400)
+                extra.update(block_size=16,num_gpu_blocks_override=2112 if U==8 else 6400)
         self.llm = LLM(model=model, dtype=dtype, enable_lora=True, max_lora_rank=lora_rank, max_loras=int(os.getenv("RSI_MAX_LORAS","1")),
                        gpu_memory_utilization=gpu_memory_utilization, max_model_len=max_model_len,
                        enforce_eager=enforce_eager, enable_sleep_mode=sleep_mode, seed=seed,
@@ -112,16 +113,16 @@ class VLLMBackend(Backend):
             cfg=engine.cache_config
             sched=engine.scheduler_config
             self.scheduler,=engine.scheduler
-            assert sched.max_num_seqs==24 and not cfg.enable_prefix_caching
+            assert sched.max_num_seqs==U and not cfg.enable_prefix_caching
             assert engine.model_config.hf_config.model_type=="qwen3"
             blocks=cfg.num_gpu_blocks
-            required=24*((max_model_len+cfg.block_size-1)//cfg.block_size+1)
+            required=U*((max_model_len+cfg.block_size-1)//cfg.block_size+1)
             self.capacity=dict(blocks=blocks,required=required,block_size=cfg.block_size,
                                max_num_seqs=sched.max_num_seqs,max_model_len=max_model_len,
                                max_num_batched_tokens=sched.max_num_batched_tokens,prefix=False)
             print("INA_KV",self.capacity,flush=True)
             if blocks*.98<required:
-                raise RuntimeError("insufficient KV capacity for 24 full sequences")
+                raise RuntimeError("insufficient KV capacity for all full sequences")
             self.check_preemption()
         self.eos_ids = eos_ids
         self.lora = None
@@ -143,13 +144,6 @@ class VLLMBackend(Backend):
         self.lora = LoRARequest(f'policy-{version}', version + 1, path) if path else None
 
     def generate(self, requests):
-        if os.environ.get("INA_SPLIT_LEARNER")=="1":
-            import torch
-            with torch.cuda.device(0):
-                return self._generate_here(requests)
-        return self._generate_here(requests)
-
-    def _generate_here(self, requests):
         from vllm import SamplingParams
         from vllm.inputs import TokensPrompt
         self.calls += 1
@@ -308,9 +302,9 @@ def native_spans(requests):
     spans=[]
     greedy=all(r.greedy and r.n==1 for r in requests)
     for i,r in enumerate(requests):
-        if not 0<r.n<=24 or len(r.prompt_ids)+r.max_tokens>4096:
+        if not 0<r.n<=U or len(r.prompt_ids)+r.max_tokens>4096:
             raise ValueError("request exceeds native concurrency or context")
-        if not greedy and count+r.n>24:
+        if not greedy and count+r.n>U:
             spans.append((start,i))
             start=i
             count=0

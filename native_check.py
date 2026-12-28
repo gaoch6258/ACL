@@ -44,7 +44,9 @@ def check(out,bench,arm,*,inline_round=None):
     if not inline:assert load(out/"resume.json")["questions"]==60
     assert load(out/"zero.json")
     cap=load(out/"capacity.json")
-    assert cap["max_num_seqs"]==24 and cap["blocks"]*.98>=cap["required"]
+    u=meta["train_max_seqs"]
+    assert u==24 or (u==8 and arm=="F4ND" and bench in ("erdos","knights") and cap["blocks"]==2112 and meta["rollout"]=="bounded-u8")
+    assert cap["max_num_seqs"]==meta["eval_max_seqs"]==u and cap["blocks"]*.98>=cap["required"]
     graph_h=bench=="erdos" and arm.startswith("H")
     rounds=inline_round if inline else (10 if graph_h else 3)
     groups=60*rounds
@@ -99,7 +101,7 @@ def check(out,bench,arm,*,inline_round=None):
         assert any(t.get("paired") and abs(t["future"])>0 for row in rows for b in row["sets"] for t in b["items"])
     evaluations=[json.loads(x) for x in (out/"evals.jsonl").read_text().splitlines()]
     assert [x["questions"] for x in evaluations]==([0] if inline else [0,groups])
-    assert all(x["eval_preemptions"]==0 and x["eval_max_seqs"]==24 for x in evaluations)
+    assert all(x["eval_preemptions"]==0 and x["eval_max_seqs"]==u for x in evaluations)
     assert set(evaluations[-1]["agents"])==set("C" if meta["special"] else "ABC")
     total=sum(row["ranks"][0]["sec"] for row in rows)
     qph=groups*3600/total

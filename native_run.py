@@ -1,11 +1,10 @@
 import os, sys
 
-split = os.getenv("INA_SPLIT_LEARNER")=="1"
 if (
-    len(os.environ["CUDA_VISIBLE_DEVICES"].split(",")) != 1+int(split)
+    len(os.environ["CUDA_VISIBLE_DEVICES"].split(",")) != 1
     or int(os.getenv("WORLD_SIZE", 1)) != 1
 ):
-    raise RuntimeError("Wrong GPU count for learner placement")
+    raise RuntimeError("Select exactly one GPU with launch_native.sh")
 import json, signal, random, time, copy, hashlib, shutil, math
 from pathlib import Path
 
@@ -123,6 +122,7 @@ def zero_signature(out):
 def main():
     from importlib.metadata import version
     assert __debug__ and os.environ["INA_NATIVE"]=="1" and os.environ["VLLM_USE_V1"]=="0"
+    from rsi.policy.backend import U
     cache=Path(os.environ["RSI_NODE_CACHE"])
     versions={k:version(k) for k in ("vllm","torch","transformers","peft")}
     assert {k:v.split("+")[0] for k,v in versions.items()}==dict(
@@ -130,7 +130,7 @@ def main():
     import vllm
     from vllm.model_executor.models.qwen3 import Qwen3ForCausalLM
     assert Qwen3ForCausalLM.__module__=="vllm.model_executor.models.qwen3"
-    assert Path(vllm.__file__).resolve().is_relative_to(Path("/usr/local/lib/python3.10/dist-packages/vllm") if split else cache.resolve())
+    assert Path(vllm.__file__).resolve().is_relative_to(Path("/usr/local/lib/python3.10/dist-packages/vllm") if U==8 else cache.resolve())
     assert not any("overlay" in p for p in sys.path) and "rsi.policy.vllm_qwen3" not in sys.modules
     print("INA_NATIVE",versions,vllm.__file__,flush=True)
     stage, limit, path = sys.argv[1:]
@@ -141,6 +141,7 @@ def main():
     assert bench in tasks.SIZES
     arm=os.environ["INA_ARM"]
     import omega_edits as oe
+    if U==8:assert arm=="F4ND" and bench in ("erdos","knights") and stage=="formal"
     graph_h=bench=="erdos" and arm.startswith("H")
     compact=graph_h or arm.startswith("F4")
     assert compact==(os.getenv("INA_ERDOS_40G")=="1")
@@ -159,7 +160,7 @@ def main():
     memory = Memory()
     stale = 0
     comm = Comm()
-    assert comm.world == 1 and torch.cuda.device_count() == 1+int(split)
+    assert comm.world == 1 and torch.cuda.device_count() == 1
     expected = os.environ["INA_EXPECTED_UUID"].removeprefix("GPU-").lower()
     assert (
         str(torch.cuda.get_device_properties(0).uuid).removeprefix("GPU-").lower() == expected
@@ -176,7 +177,7 @@ def main():
             "policy.train_token_budget=3072" if large or graph_h else "policy.train_token_budget=4096",
             "policy.dtype=bf16",
             "policy.sleep_between_phases=false",
-            "policy.gpu_memory_utilization=0.97" if split else
+            "policy.gpu_memory_utilization=0.54" if U==8 else
             "policy.gpu_memory_utilization=0.68" if compact else
             "policy.gpu_memory_utilization=0.50" if large else "policy.gpu_memory_utilization=0.44",
             "policy.prefix_caching=false",
@@ -198,7 +199,7 @@ def main():
     assert all(len(env.holdout(k)) == n for k, n in sizes.items())
     sources = list(Path("rsi").rglob("*.py")) + list(Path(".").glob("*.py"))
     meta=dict(arm=arm,special=special,versions=versions,config=cfg.to_dict(),seeds=[17,18,19],
-              world=1,eval_max_seqs=24,train_max_seqs=24,
+              world=1,eval_max_seqs=U,train_max_seqs=U,
               sources={str(f):hashlib.sha256(f.read_bytes()).hexdigest() for f in sources})
     from fork_v6 import fork_digest, fork_state
     import explore, higher
@@ -211,11 +212,11 @@ def main():
         meta.update(erdos_sha256=test_sha,kv_blocks=6400,head_chunk=512)
     if final:
         meta.update(h_start=0,delayed=arm!='F2ND',student_feedback=True,
-                    trial_required=False,acceptance_rounds=[3,10],rollout='bounded-u24',
+                    trial_required=False,acceptance_rounds=[3,10],rollout=f'bounded-u{U}',
                     sampling='standard' if bench=='omega6' else 'E3',
                     structural=bench=='omega6',size=8 if large else 4,local_columns=2)
         if slow:
-            meta.update(head_chunk=512,kv_blocks=6400,f4=f4.config(arm,bench,meta['size']),delayed=arm in ('F4','F4SHUF','F4ABS'),
+            meta.update(head_chunk=256 if U==8 else 512,kv_blocks=2112 if U==8 else 6400,f4=f4.config(arm,bench,meta['size']),delayed=arm in ('F4','F4SHUF','F4ABS'),
                         student_feedback=False,local_columns=2 if bench=='knights' else 0,
                         sampling='E3' if bench in ('knights','crux') else 'standard')
         if arm in f3.ARMS:meta["f3"]=f3.config(arm,bench,meta["size"])
@@ -235,11 +236,6 @@ def main():
     if arm.startswith("E"):
         assert bench==("knights" if arm=="E6" else "crux")
         meta.update(sampling=explore.sampling(arm),fork=fork_digest(arm) if formal else None)
-    if split:
-        assert arm=="F4ND" and bench=="erdos" and formal
-        assert str(torch.cuda.get_device_properties(1).uuid).lower().removeprefix("gpu-")==os.environ["INA_TRAIN_UUID"].lower().removeprefix("gpu-")
-        meta.update(learner_device=1,inference_device=0)
-        torch.cuda.set_device(1)
     previous = None
     if comm.is_main:
         if (out / "config.json").exists():
@@ -259,10 +255,7 @@ def main():
     if compact:
         for actor in group:actor.HEAD_CHUNK=meta["head_chunk"]
         torch.cuda.empty_cache()
-    with torch.cuda.device(0):
-        policy=BasePolicy(pc,seed=17,learner=group[0])
-    if split:
-        assert torch.cuda.current_device()==1 and next(group[0].model.parameters()).device.index==1
+    policy=BasePolicy(pc,seed=17,learner=group[0])
     policy.backend.omega_stream = arm in oe.ARMS or omega_h or graph_h or final
     if final:policy.backend.stream_tokens=env.solver_max_tokens
     if graph_h:
@@ -306,7 +299,6 @@ def main():
         np.random.set_state(rng["numpy"])
         torch.set_rng_state(rng["cpu"])
         torch.cuda.set_rng_state(rng["gpu"])
-        if split:torch.cuda.set_rng_state(rng["inference"],0)
         saved_digests = state["digests"]
         if arm=="H4" and resume:
             stage_ref=state.get("stage_ref")
@@ -366,7 +358,6 @@ def main():
                 numpy=np.random.get_state(),
                 cpu=torch.get_rng_state(),
                 gpu=torch.cuda.get_rng_state(),
-                **({"inference":torch.cuda.get_rng_state(0)} if split else {}),
             )
         )
         if comm.is_main:
@@ -434,7 +425,7 @@ def main():
         nonlocal pending
         tic=time.monotonic()
         row=evaluate_agents()
-        row.update(eval_preemptions=policy.backend.check_preemption(),eval_max_seqs=24,
+        row.update(eval_preemptions=policy.backend.check_preemption(),eval_max_seqs=U,
                    sec=time.monotonic()-tic)
         if not r:
             sig=zero_signature(out)

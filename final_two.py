@@ -69,7 +69,7 @@ def check_early(meta, rows, evaluations):
         band=bands[(i-1)%len(bands)]
         assert row['band']==(list(band) if isinstance(band,tuple) else band)
         assert [x['groups'] for x in row['stream']]==[12,48]
-        assert all(x['peak']==24 and x['tokens']>0 for x in row['stream'])
+        assert all(x['peak']==meta['train_max_seqs'] and x['tokens']>0 for x in row['stream'])
         if bench=='omega6':
             assert ch['edits_masked']==ch['edits_draws']==96
         elif slow and bench=='erdos':
