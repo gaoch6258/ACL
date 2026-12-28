@@ -9,7 +9,7 @@ def compare(a,b):
         m,n=[read(d/'meta.json') for d in (x,y)]
         assert m['candidate']=='F2' and n['candidate']=='F2ND'
         assert all(m[k]==n[k] for k in ('prefix','partner','stage'))
-        assert {m['script'],n['script']} <= {'4debd6a16910004f8ddab7a1d81139ece24b42232f15e987ab7f7145f8677c85','ac54a7f35098f83b75a504d5e4bb06c9193fe5dc1faf004086f68c94a5868a31'}
+        assert m['script']==n['script']=='2df797b5364d7b841cb3326ad259e21783ebaaa9ad87a9ec64fa107f22ca7e05'
         diffs=[]
         for i in range(100001,100017):
             p,q=[read(d/f'{i}.json') for d in (x,y)]
