@@ -1,10 +1,11 @@
 import os, sys
 
+split = os.getenv("INA_SPLIT_LEARNER")=="1"
 if (
-    len(os.environ["CUDA_VISIBLE_DEVICES"].split(",")) != 1
+    len(os.environ["CUDA_VISIBLE_DEVICES"].split(",")) != 1+int(split)
     or int(os.getenv("WORLD_SIZE", 1)) != 1
 ):
-    raise RuntimeError("Select exactly one GPU with launch_native.sh")
+    raise RuntimeError("Wrong GPU count for learner placement")
 import json, signal, random, time, copy, hashlib, shutil, math
 from pathlib import Path
 
@@ -129,7 +130,7 @@ def main():
     import vllm
     from vllm.model_executor.models.qwen3 import Qwen3ForCausalLM
     assert Qwen3ForCausalLM.__module__=="vllm.model_executor.models.qwen3"
-    assert Path(vllm.__file__).resolve().is_relative_to(cache.resolve())
+    assert Path(vllm.__file__).resolve().is_relative_to(Path("/usr/local/lib/python3.10/dist-packages/vllm") if split else cache.resolve())
     assert not any("overlay" in p for p in sys.path) and "rsi.policy.vllm_qwen3" not in sys.modules
     print("INA_NATIVE",versions,vllm.__file__,flush=True)
     stage, limit, path = sys.argv[1:]
@@ -158,7 +159,7 @@ def main():
     memory = Memory()
     stale = 0
     comm = Comm()
-    assert comm.world == 1 and torch.cuda.device_count() == 1
+    assert comm.world == 1 and torch.cuda.device_count() == 1+int(split)
     expected = os.environ["INA_EXPECTED_UUID"].removeprefix("GPU-").lower()
     assert (
         str(torch.cuda.get_device_properties(0).uuid).removeprefix("GPU-").lower() == expected
@@ -175,6 +176,7 @@ def main():
             "policy.train_token_budget=3072" if large or graph_h else "policy.train_token_budget=4096",
             "policy.dtype=bf16",
             "policy.sleep_between_phases=false",
+            "policy.gpu_memory_utilization=0.97" if split else
             "policy.gpu_memory_utilization=0.68" if compact else
             "policy.gpu_memory_utilization=0.50" if large else "policy.gpu_memory_utilization=0.44",
             "policy.prefix_caching=false",
@@ -233,6 +235,11 @@ def main():
     if arm.startswith("E"):
         assert bench==("knights" if arm=="E6" else "crux")
         meta.update(sampling=explore.sampling(arm),fork=fork_digest(arm) if formal else None)
+    if split:
+        assert arm=="F4ND" and bench=="erdos" and formal
+        assert str(torch.cuda.get_device_properties(1).uuid).lower().removeprefix("gpu-")==os.environ["INA_TRAIN_UUID"].lower().removeprefix("gpu-")
+        meta.update(learner_device=1,inference_device=0)
+        torch.cuda.set_device(1)
     previous = None
     if comm.is_main:
         if (out / "config.json").exists():
@@ -252,7 +259,10 @@ def main():
     if compact:
         for actor in group:actor.HEAD_CHUNK=meta["head_chunk"]
         torch.cuda.empty_cache()
-    policy=BasePolicy(pc,seed=17,learner=group[0])
+    with torch.cuda.device(0):
+        policy=BasePolicy(pc,seed=17,learner=group[0])
+    if split:
+        assert torch.cuda.current_device()==1 and next(group[0].model.parameters()).device.index==1
     policy.backend.omega_stream = arm in oe.ARMS or omega_h or graph_h or final
     if final:policy.backend.stream_tokens=env.solver_max_tokens
     if graph_h:
@@ -296,6 +306,7 @@ def main():
         np.random.set_state(rng["numpy"])
         torch.set_rng_state(rng["cpu"])
         torch.cuda.set_rng_state(rng["gpu"])
+        if split:torch.cuda.set_rng_state(rng["inference"],0)
         saved_digests = state["digests"]
         if arm=="H4" and resume:
             stage_ref=state.get("stage_ref")
@@ -355,6 +366,7 @@ def main():
                 numpy=np.random.get_state(),
                 cpu=torch.get_rng_state(),
                 gpu=torch.cuda.get_rng_state(),
+                **({"inference":torch.cuda.get_rng_state(0)} if split else {}),
             )
         )
         if comm.is_main:

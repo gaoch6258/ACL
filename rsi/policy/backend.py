@@ -143,6 +143,13 @@ class VLLMBackend(Backend):
         self.lora = LoRARequest(f'policy-{version}', version + 1, path) if path else None
 
     def generate(self, requests):
+        if os.environ.get("INA_SPLIT_LEARNER")=="1":
+            import torch
+            with torch.cuda.device(0):
+                return self._generate_here(requests)
+        return self._generate_here(requests)
+
+    def _generate_here(self, requests):
         from vllm import SamplingParams
         from vllm.inputs import TokensPrompt
         self.calls += 1
