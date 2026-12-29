@@ -22,7 +22,7 @@ def config(arm,bench,size):
 def summary(stats,bench,step):
     a=[x for g in stats['sets'] if g['role']=='inspire' for x in g['items']]
     b=[x for g in stats['sets'] if g['role']=='problem' for x in g['items']]
-    assert len(a)==12 and len(b)==48
+    assert len(a)==4*len(stats["widths"]) and len(b)==4*sum(stats["widths"])
     def side(xs):
         return dict(n=len(xs),q=fmean(x['utility'] for x in xs),
                     hits=[sum(x['hits']==h for x in xs) for h in range(9)],
@@ -32,9 +32,9 @@ def summary(stats,bench,step):
                     truncations=sum(x['truncated'] for x in xs))
     treated=side([x for x in b if not x['self_edit']])
     control=side([x for x in b if x['self_edit']])
-    assert (treated['n'],control['n'])==(36,12)
+    assert control['n']==sum(max(w,4) for w in stats['widths'])
     delta=treated['q']-control['q']
-    assert math.isclose(delta,stats['h_D'],abs_tol=1e-7)
+    if len(set(stats['widths']))==1:assert math.isclose(delta,stats['h_D'],abs_tol=1e-7)
     out=dict(update_b=update_b(step),transition=boundary(step),treated=treated,control=control,
              delta=delta,signal=sum(not t['copy'] and bool(t['adv']) for t in a),
              positive=sum(t['future']>0 for t in a),negative=sum(t['future']<0 for t in a),

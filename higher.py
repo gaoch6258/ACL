@@ -121,7 +121,8 @@ def pin(out,r,meta,*,snapshot=None):
         with src.open('rb') as s:shutil.copyfileobj(s,f,4<<20)
     if not p.exists():atomic(p,write)
     assert sha(p)==digest
-    report=dict(round=r,questions=r*60,sha256=digest,bench=meta['config']['env']['name'],
+    from act29 import total
+    report=dict(round=r,questions=total(r),sha256=digest,bench=meta['config']['env']['name'],
                 arm=meta['arm'],mode=meta['sampling'],zero=read((out if meta.get('acceptance_rounds') else out.parent/'trial')/'zero.json'))
     if r==WARM and report['bench']!='erdos' and not meta['arm'].startswith(('F2','F3','F4')):
         assert meta['arm']=='H0'

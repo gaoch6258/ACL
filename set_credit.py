@@ -20,7 +20,7 @@ def credit(variant, rows):
             (
                 s * max(0., rows[j]["q"])
                 for j, s in r["neighbors"]
-                if j != i and i // 4 == j // 4
+                if j != i
             ),
             default=0.0,
         )

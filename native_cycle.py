@@ -1,5 +1,6 @@
 """Independent initiation. All comparisons finish before any optimizer step."""
 import math
+import act29 as ac
 import random
 from collections import Counter
 from field_budget import BANDS
@@ -33,7 +34,10 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
     final = arm in final_two.ARMS
     slow = arm in final_two.f4.ARMS
     replay = final and (not slow or e.name=='knights')
-    assert comm.world == 1 and remaining >= 60
+    widths=ac.widths(r)
+    nA,nC=ac.groups(r)
+    nM=len(widths)
+    assert comm.world==1 and remaining>=nA+nC and arm=='F4' and e.name=='crux'
     bands = BANDS[e.name]
     band = bands[(r-1)%len(bands)]
     if trial and e.name!="erdos" and r==3 and (arm in ("V1","H5") or (arm in higher.ARMS and e.name=="omega6")):
@@ -46,7 +50,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
     mode = "code_o" if e.name=="crux" else band if e.name=="omega6" else e.name
     topic = (mode,band)
     rng = random.Random(f"set-17-{r}")
-    hist = [memory.refs(topic,rng) for _ in AG]
+    hist = [memory.refs(topic,rng) for _ in widths]
     channels,reasons = Counter(), Counter()
     seen,records = [],[]
     samples = [[] for _ in AG]
@@ -130,7 +134,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
                 exp[(x[:64].replace("<","[").replace(">","]"),v)]+=1
                 if learn:
                     row=TrainSample(policy.encode(g.prompt),ids,(v-p)/(sd+1e-4),
-                                    w/(8*(48 if special else 20)),None,"answer")
+                                    w/(8*nC),None,"answer")
                     if t.get("held"):
                         probe_rows.append((row,v))
                     else:
@@ -159,10 +163,11 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
                 channels["probe_samples"]+=4
             be.calls=calls
 
-    first=[batch(0 if special else i,i) for i in AG]
+    first=[batch(0 if special else i,i) for i in range(nM)]
     if special:
         propose(0,first)
-        drafts=[batch(1,j) for j in AG]
+        drafts=[batch(1,j) for j in range(nM)]
+        for k,w in enumerate(widths): drafts[(k+1)%nM]['width']=w
         if replay:
             final_two.seed(memory,topic,drafts,r)
         propose(1,drafts)
@@ -204,12 +209,16 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
 
     matrices=[]
     for k,source in enumerate(first):
-        j=(k+1)%3
+        j=(k+1)%nM
         author=1 if special else j
         # No answers to drafts are shown. All four edits of a column use the same draft and quota.
         if cross:
+            width=widths[k]
             permutation=rng.sample(range(4),4)
-            jobs=[batch(author,j,[] if permutation[row]==col or arm=='F4SELF' else [x],draft)
+            # Each four-column block uses each column once as a control.
+            # With two columns there are two independent controls per column.
+            def control(row,col):return (permutation[row]%min(4,width))==(col%4)
+            jobs=[batch(author,j,[] if control(row,col) or arm=='F4SELF' else [x],draft)
                   for row,x in enumerate(source["items"])
                   for col,draft in enumerate(drafts[j]["items"])]
             if (arm=='F3' or slow) and e.name=='knights':
@@ -225,10 +234,10 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             propose(author,jobs)
             rows=[]
             for row in range(4):
-                cells=jobs[4*row:4*row+4]
+                cells=jobs[width*row:width*(row+1)]
                 items=[b["items"][0] for b in cells]
                 for col,t in enumerate(items):
-                    t.update(col=col,self_edit=col==permutation[row],draft_key=drafts[j]["items"][col]["key"])
+                    t.update(col=col,self_edit=control(row,col),draft_key=drafts[j]["items"][col]["key"])
                     if final:
                         t['draft_source_round']=drafts[j]['items'][col].get('measured_at',0)
                     if probe_round:t["held"]=hold[k]==col
@@ -243,12 +252,12 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             propose(author,rows)
         matrices.append(rows)
     if (arm in oe.ARMS or arm in higher.ARMS or final) and getattr(policy.backend, "omega_stream", False):
-        assert special and len(matrices)==3 and not gap and not probe_round
+        assert special and len(matrices)==nM and not gap and not probe_round
         solve(2,[t for rows in matrices for b in rows for t in b["items"]])
     else:
         for k,rows in enumerate(matrices):
             solve(2 if special else (k+2)%3,[t for b in rows for t in b["items"]])
-    assert len(seen)==60
+    assert len(seen)==nA+nC
     if probe_round:
         assert len(held)==12 and len(samples[2])==36*8
         channels["held"]=len(held)
@@ -278,7 +287,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             mu=mean(rewards)
             sd=math.sqrt(sum((z-mu)**2 for z in rewards)/(len(rewards)-1))
             adv=[(z-mu)/(sd+1e-4) for z in rewards]
-        for t,z in zip(items,adv[:4]):
+        for t,z in zip(items,adv[:len(items)]):
             t["adv"]=z
             if t.get("action"):
                 p,ids,allowed=t["action"]
@@ -292,25 +301,25 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
 
     future=[]
     for k,rows in enumerate(matrices):
-        controls=([next(b["items"][c] for b in rows if b["items"][c]["self_edit"]) for c in range(4)]
-                  if cross else drafts[(k+1)%3]["items"])
+        controls=[[b['items'][c] for b in rows if b['items'][c]['self_edit']] for c in range(widths[k])]
+        assert all(len(v)==(2 if widths[k]==2 else 1) for v in controls)
         for l,b in enumerate(rows):
             ids=[c for c,t in enumerate(b["items"]) if not t.get("self_edit")]
-            assert len(ids)==(3 if cross else 4)
-            assert all(controls[c]["solver"]==b["items"][c]["solver"] and
-                       controls[c]["author"]==b["i"] for c in ids)
+            assert len(ids)=={2:1,4:3,8:6}[widths[k]]
+            assert all(controls[c][0]["solver"]==b["items"][c]["solver"] and
+                       controls[c][0]["author"]==b["i"] for c in ids)
             x=first[k]["items"][l]
             if (arm=='F3' or slow) and e.name=='crux' and arm!='F4SELF':
                 # Count identical adoption opportunities for the inspired edit and its same-draft control.
                 from final_three import ops
                 for col in ids:
-                    new=ops(x['obj'])-ops(drafts[(k+1)%3]['items'][col]['obj'])
+                    new=ops(x['obj'])-ops(drafts[(k+1)%nM]['items'][col]['obj'])
                     if new:
                         channels['transfer_eligible']+=1
                         channels['transfer_adopted']+=int(bool(new & ops(b['items'][col]['obj'])))
-                        channels['self_adopted']+=int(bool(new & ops(controls[col]['obj'])))
+                        channels['self_adopted']+=int(bool(new & ops(controls[col][0]['obj'])))
             x["treated"]=mean([b["items"][c]["utility"] for c in ids])
-            x["control"]=mean([controls[c]["utility"] for c in ids])
+            x["control"]=mean([mean([u["utility"] for u in controls[c]]) for c in ids])
             x["future"]=x["treated"]-x["control"]
             if probe_round:
                 c=hold[k]
@@ -340,7 +349,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
     if arm in higher.ARMS or final:
         if not hasattr(memory,"h_feedback"):memory.h_feedback={}
         edits=[t for t in seen if t["solver"]==2]
-        assert len(edits)==48
+        assert len(edits)==nC
         memory.h_feedback[topic]=higher.summary(edits,r)
         channels["h_json_edits"]=sum(t["attempt"]<2 for t in edits)
         channels["h_complete_mixed"]=sum(t["complete_mixed"] for t in edits)
@@ -349,7 +358,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
         import omega_coverage as cov
         coverage=cov.summarize(band,seen)
         assert all(coverage.get(k,0)>=15 for k in cov.SLOTS[band])
-    return samples,dict(arm=arm,unique=60,solver_samples=480,mode=mode,band=band,
+    return samples,dict(arm=arm,unique=nA+nC,solver_samples=8*(nA+nC),widths=widths,mode=mode,band=band,
         coverage=coverage,channels=dict(channels),proposals=channels["json_draws"]+channels["digits_draws"]+channels["edits_draws"],
         invalid=sum(reasons.values()),reasons=dict(reasons),copies=sum(t["copy"] for t in seen),
         distinct=len({t["key"] for t in seen}),mixed=sum(0<t["hits"]<8 for t in seen),

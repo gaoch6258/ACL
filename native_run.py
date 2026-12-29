@@ -1,4 +1,5 @@
 import os, sys
+import act29 as ac
 
 if (
     len(os.environ["CUDA_VISIBLE_DEVICES"].split(",")) != 1
@@ -91,8 +92,8 @@ class Router:
         self.active = i
         self.be.seed = 17 + i + 10000 * self.comm.rank
         self.be.calls = self.calls[i]
-        self.be.lora = self.requests[i]
-        self.policy.learner = self.group[i]
+        self.be.lora = self.requests[0 if ac.SHARED and i==1 else i]
+        self.policy.learner = self.group[0 if ac.SHARED and i==1 else i]
 
     def publish(self, version):
         path = self.policy._dir / f"v{version}"
@@ -233,6 +234,7 @@ def main():
     if arm.startswith("E"):
         assert bench==("knights" if arm=="E6" else "crux")
         meta.update(sampling=explore.sampling(arm),fork=fork_digest(arm) if formal else None)
+    ac.describe(meta)
     previous = None
     if comm.is_main:
         if (out / "config.json").exists():
@@ -282,7 +284,7 @@ def main():
         assert r == state["version"]
         memory = state["memory"]
         stale = state["stale"]
-        assert q==60*r
+        assert q==ac.total(r)
         if stale >= 8:
             raise RuntimeError(
                 "checkpoint flagged for review after eight no-signal rounds"
@@ -460,11 +462,11 @@ def main():
             record=out/'acceptance'/f'r{step}.json'
             if record.exists():
                 status=json.loads(record.read_text())
-                assert status['arm']==arm and status['groups']==step*60 and status['sources']==meta['sources']
+                assert status['arm']==arm and status['groups']==ac.total(step) and status['sources']==meta['sources']
                 continue
             assert r==step,'missing earlier acceptance record'
             mirror.flush()
-            status=check(out,bench,arm,inline_round=step)
+            status=ac.accept(out,meta,step)
             status['included_in_budget']=True
             atomic(record,status)
             print('INA_ACCEPTED',r,q,status['trial_qph'],flush=True)
@@ -492,7 +494,7 @@ def main():
             group[1].stage_beta=higher.BETA
         frozen={i:higher.state_digest(b) for i,b in enumerate(group) if not active[i] and (not formal or (slow and f4.boundary(r+1)))}
         opening=slow and active[1] and f4.boundary(r+1)
-        if opening:before_b=higher.state_digest(group[1])
+        if opening and not ac.SHARED:before_b=higher.state_digest(group[1])
         def update(i,rows):
             assert updates[i] is None
             b=group[i]
@@ -512,18 +514,25 @@ def main():
         if arm in oe.ARMS or omega_h or graph_h or final:
             stats["stream"] = policy.backend.stream_stats
             policy.backend.stream_stats = []
-            assert [x["groups"] for x in stats["stream"]]==[12,48]
+            assert [x["groups"] for x in stats["stream"]]==ac.groups(r+1)
             if arm in oe.ARMS: stats["edit_loss"]="choice"
         stats["train_preemptions"]=policy.backend.check_preemption()
         n = stats["unique"]
         assert (
             len(samples) == 3
-            and n == 60
+            and n==sum(ac.groups(r+1))
             and n <= budget - q
             and stats["solver_samples"] == 8 * n
         )
         assert all(x == n for x in comm.all_gather(n))
         gen = time.monotonic() - tic
+        if ac.SHARED:
+            # One tied adapter and optimizer. B loss still follows the 84-round schedule.
+            group[0].role_shares={'inspire':.5,'problem':.5} if active[1] else {'inspire':1.}
+            if active[1]:
+                samples[0].extend(samples[1])
+                updates[1]=dict(norm=0.,shared_with=0,roles={},local={})
+            stats['shared_ab']=True
         for i in range(3):
             if not active[i]:
                 updates[i]=dict(norm=0.,roles={},frozen=True,local={})
@@ -538,7 +547,7 @@ def main():
             for i,digest in frozen.items():assert higher.state_digest(group[i])==digest
             stats["h_active"]=list(active)
             stats["h_frozen"]=frozen
-            stats["h_D"]=sum(stats["future"])/12
+            stats["h_D"]=sum(stats["future"])/len(stats["future"])
             start=0 if graph_h or omega_h or final else higher.WARM
             stats["h_stage"]=((r-start)//20 if formal and r>=start else -1)
         if arm in f3.ARMS:
@@ -549,10 +558,10 @@ def main():
         if slow:
             assert bool(updates[1].get('frozen'))== (not active[1])
             stats['f4']=f4.summary(stats,bench,r+1)
-            if opening:
+            if opening and not ac.SHARED:
                 assert higher.state_digest(group[1])!=before_b
                 stats['f4']['resumed_update_verified']=True
-            if frozen:stats['f4']['freeze_verified']=True
+            if frozen and not ac.SHARED:stats['f4']['freeze_verified']=True
         stale = (
             stale + 1
             if not any(b["norm"] for b in updates) or not stats["mixed"]
