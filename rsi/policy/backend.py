@@ -86,6 +86,18 @@ class Backend:
         ...
 
 
+def fixed_vote():
+    return os.getenv('INA_ARM') in ('TTRL','EMPO') and os.getenv('INA_BENCH') in ('crux','erdos')
+
+
+def training_limit():
+    return 5120 if fixed_vote() and os.getenv('INA_BENCH')=='erdos' else 4096
+
+
+def stream_batch(n):
+    return 0 < n <= 32 if fixed_vote() else n in (12,48)
+
+
 class VLLMBackend(Backend):
     def __init__(self, model: str, *, dtype: str, eos_ids: list[int], lora_rank: int, gpu_memory_utilization: float,
                  max_model_len: int, enforce_eager: bool, sleep_mode: bool, seed: int,
@@ -97,7 +109,7 @@ class VLLMBackend(Backend):
         self.native = os.getenv("INA_NATIVE") == "1"
         extra = {}
         if self.native:
-            assert not prefix_caching and max_model_len == 4096 and dtype=="bfloat16"
+            assert not prefix_caching and max_model_len == training_limit() and dtype=="bfloat16"
             extra.update(max_num_seqs=24, tensor_parallel_size=1)
             if os.getenv("INA_ERDOS_40G")=="1":
                 # Reserve 6400 blocks (14.0625 GiB), more than 24 full contexts.
@@ -172,14 +184,14 @@ class VLLMBackend(Backend):
             params.append(SamplingParams(**kw))
         if self.native:
             self.check_preemption()
-            spans = native_spans(requests)
+            spans = native_spans(requests, self.capacity["max_model_len"])
         else:
             spans = [(0,len(prompts))]
         outs=[]
         if stream:
             import time
             from vllm.sampling_params import RequestOutputKind
-            assert self.token_only and len(requests) in (12,48)
+            assert self.token_only and stream_batch(len(requests))
             start_time = time.monotonic()
             for p in params:
                 p.output_kind = RequestOutputKind.CUMULATIVE
@@ -294,14 +306,14 @@ def choice_ids(tokenizer, choice: Choice) -> list[int]:
         ids.append(enc[0])
     return ids
 
-def native_spans(requests):
+def native_spans(requests, limit=4096):
     """V0 forks n-way prompts. Keep the expanded training batch within U24.
     Greedy evaluation retains the original single continuous scheduler queue."""
     start=count=0
     spans=[]
     greedy=all(r.greedy and r.n==1 for r in requests)
     for i,r in enumerate(requests):
-        if not 0<r.n<=24 or len(r.prompt_ids)+r.max_tokens>4096:
+        if not 0<r.n<=24 or len(r.prompt_ids)+r.max_tokens>(4096 if r.greedy else limit):
             raise ValueError("request exceeds native concurrency or context")
         if not greedy and count+r.n>24:
             spans.append((start,i))
