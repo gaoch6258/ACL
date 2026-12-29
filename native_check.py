@@ -45,7 +45,7 @@ def check(out,bench,arm,*,inline_round=None):
     assert load(out/"zero.json")
     cap=load(out/"capacity.json")
     u=meta["train_max_seqs"]
-    assert u==24 or (u==8 and arm=="F4ND" and bench in ("erdos","knights") and cap["blocks"]==2112 and meta["rollout"]=="bounded-u8")
+    assert u==24 or (u==8 and ((arm=="F4ND" and bench=="erdos") or (bench=="knights" and arm in ("F4ND","F4IMM","F4SHUF"))) and cap["blocks"]==2112 and meta["rollout"]=="bounded-u8")
     assert cap["max_num_seqs"]==meta["eval_max_seqs"]==u and cap["blocks"]*.98>=cap["required"]
     graph_h=bench=="erdos" and arm.startswith("H")
     rounds=inline_round if inline else (10 if graph_h else 3)
@@ -185,7 +185,7 @@ def check(out,bench,arm,*,inline_round=None):
         extra.update(groups=groups,sources=meta['sources'],feedback=c[-1].get('feedback_cells',0),
                      peak_bytes=max(r['cuda_peak_reserved'] for r in rows))
     if u==8:
-        assert bench=="erdos" and arm=="F4ND" and floor==360
+        assert (bench=="erdos" and arm=="F4ND" and floor==360) or (bench=="knights" and arm in ("F4ND","F4IMM","F4SHUF") and floor==480)
         assert all(len(r["stream"])==2 and all(v["peak"]==8 for v in r["stream"]) for r in rows)
         # Keep the absolute U24 reference visible. Also require the measured
         # per-lane generation throughput of the R1 A100 reference (about 27 tok/s).

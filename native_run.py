@@ -141,7 +141,7 @@ def main():
     assert bench in tasks.SIZES
     arm=os.environ["INA_ARM"]
     import omega_edits as oe
-    if U==8:assert arm=="F4ND" and bench in ("erdos","knights") and stage=="formal"
+    if U==8:assert ((arm=="F4ND" and bench=="erdos") or (bench=="knights" and arm in ("F4ND","F4IMM","F4SHUF"))) and stage=="formal"
     graph_h=bench=="erdos" and arm.startswith("H")
     compact=graph_h or arm.startswith("F4")
     assert compact==(os.getenv("INA_ERDOS_40G")=="1")
