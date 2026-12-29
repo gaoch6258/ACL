@@ -25,19 +25,20 @@ Vary graph topology and query. Use concise JSON."""
             u, v = [integer(x, 0, n - 1) for x in pair]
             check(u != v and not g.has_edge(u, v), "simple graph")
             g.add_edge(u, v)
+        blind = getattr(self,"unlabeled_training",False)
         kind = obj["query"]
         if kind == "triangles":
             t = integer(obj["node"], 0, n - 1)
-            q, gold = f"How many triangles include node {t}?", nx.triangles(g, t)
+            q, gold = f"How many triangles include node {t}?", None if blind else nx.triangles(g, t)
         elif kind == "diameter":
             check(nx.is_connected(g), "disconnected diameter")
-            q, gold = "What is the diameter?", nx.diameter(g)
+            q, gold = "What is the diameter?", None if blind else nx.diameter(g)
         else:
             check(kind in ("connected_component_number", "components"), "query")
             kind = "connected_component_number"
             q, gold = (
                 "How many connected components are there?",
-                nx.number_connected_components(g),
+                None if blind else nx.number_connected_components(g),
             )
         edges = sorted(tuple(sorted(e)) for e in g.edges)
         key = f"Undirected graph with all nodes 0 through {n - 1}. Edges: {edges}. " + q

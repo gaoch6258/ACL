@@ -30,6 +30,10 @@ AG = range(3)
 
 
 def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None):
+    import majority
+    blind=getattr(e,"unlabeled_training",False)
+    if blind and (arm!="F4" or e.name not in ("crux","erdos")):
+        raise ValueError("unsupported vote configuration")
     cross,gap,special = ARMS[arm]
     final = arm in final_two.ARMS
     slow = arm in final_two.f4.ARMS
@@ -57,6 +61,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
         anchors = [dict(obj=x["obj"],sig=signature(e.name,x["obj"])) for x in refs] + list(prior)
         b = dict(i=i,prior=list(prior),refs=refs,anchors=anchors,items=[],errors=[],
                  goal=GAP_GOAL if gap and (not special or i==1) else GOAL)
+        if blind:b.update(goal=majority.GOAL,blind=True)
         if (arm=='F3' or slow) and e.name=='knights':
             b['name_seed']=sp.stream(180000+16*r+4*i+slot)
         if draft is not None:
@@ -113,7 +118,17 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
                 return 0 if probe else (0,None)
         for t,g,ans in zip(ts,requests,policy.generate(requests),strict=True):
             assert len(ans)==8 and "solver" not in t
-            vs,keys=zip(*(grade(t,s) for _,s,_ in ans))
+            if blind:
+                if t["task"].gold is not None:raise ValueError("labeled training task")
+                vs,info=majority.vote(e.name,ans)
+                t["vote"]=info
+                channels["vote_total"]+=1
+                channels["vote_accepted"]+=int(info["accepted"])
+                channels["vote_mixed"]+=int(5<=info["top"]<8)
+                channels["vote_valid"]+=info["valid"]
+                channels["vote_top_"+str(info["top"])]+=1
+            else:
+                vs,keys=zip(*(grade(t,s) for _,s,_ in ans))
             weights=[1.]*8
             if arm=="V5":
                 weights=seven.weights([None if a[2] else key for a,key in zip(ans,keys)],aux)
@@ -285,7 +300,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
                 samples[b["i"]].append(TrainSample(p,ids,z,1/len(adv),allowed,role))
         for (p,ids,allowed),z in zip([t["seq"] for t in items]+errors,adv,strict=True):
             samples[b["i"]].append(TrainSample(p,ids,z,1/len(adv),allowed,role))
-        fields="obj key hits complete_hits complete_mixed raw_q utility direct_hits solver truncated edit_code prelude_depth wrong copy dup reference_similarity adv future control treated col self_edit draft_key draft_source_round target line parent depth mask mask_result weights held gain before after paired q_future name_seed".split()
+        fields="obj key hits complete_hits complete_mixed raw_q utility direct_hits solver truncated edit_code prelude_depth wrong copy dup reference_similarity adv future control treated col self_edit draft_key draft_source_round target line parent depth mask mask_result weights held gain before after paired q_future name_seed vote".split()
         if slow:fields+=['attempt','reward']
         records.append(dict(chain=chain,row=row,role=role,author=b["i"],trained_rejects=len(errors),
                             items=[{k:t[k] for k in fields if k in t} for t in items]))

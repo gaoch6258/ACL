@@ -191,6 +191,9 @@ def main():
     assert pc.role_balance and (pc.lora_rank,pc.lora_alpha)==(16,32)
     data=str(cache/cfg.env.data_dir)
     env=BaseKnights(data_dir=data) if bench=="knights" else tasks.create(bench,data)
+    if arm!="F4" or large or bench not in ("crux","erdos"):
+        raise ValueError("vote release restricted to CRUX/Erdos F4 4B")
+    env.unlabeled_training=True
     assert pc.model==str((cache/"models"/("Qwen3-8B-Base" if large else "Qwen3-4B-Base")).resolve())
     sizes = tasks.SIZES[bench]
     assert all(len(env.holdout(k)) == n for k, n in sizes.items())
@@ -199,7 +202,7 @@ def main():
               world=1,eval_max_seqs=24,train_max_seqs=24,
               sources={str(f):hashlib.sha256(f.read_bytes()).hexdigest() for f in sources})
     if arm=="F4":
-        meta.update(train_seed=sp.TRAIN,eval_seed=sp.EVAL,seed_protocol="f4-v1")
+        meta.update(train_seed=sp.TRAIN,eval_seed=sp.EVAL,seed_protocol="f4-v1",label_source="strict_vote_5_of_8")
     elif sp.TRAIN!=17:
         raise ValueError("nondefault seed outside F4")
     from fork_v6 import fork_digest, fork_state

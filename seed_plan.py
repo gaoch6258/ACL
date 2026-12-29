@@ -35,7 +35,7 @@ def reserve(path,arm,bench,size):
     if arm!='F4':
         return
     home=Path(path)
-    identity=dict(arm=arm,bench=bench,size=int(size),train=TRAIN,eval=EVAL)
+    identity=dict(protocol="vote5",arm=arm,bench=bench,size=int(size),train=TRAIN,eval=EVAL)
     tag=home/'replica.json'
     if tag.exists():
         if json.loads(tag.read_text())!=identity:

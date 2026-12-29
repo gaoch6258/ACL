@@ -63,13 +63,15 @@ def request(policy, b, root, numeric, n, slot=None, edit=False):
                     "problem meeting the requested constraints. Your attempts: "
                     + json.dumps(evidence, separators=(",", ":")) + "\n")
         msg += b.get("feedback","") + task
+        if b.get("blind"):
+            msg=msg.replace("correct_out_of_8","agreeing_out_of_8").replace("your_answers_correctness_count","answers_agreement_count")
         prompt = policy.render([dict(role="user", content=msg)]) + prefix
         if len(policy.encode(prompt)) + width <= 4096:
             return Gen(prompt, n, width, choice, 0.8)
     if "ancestor" not in b and "draft" not in b and isinstance(root.meta["band"], tuple) and root.meta["band"][0] in ("diameter","components","triangles"):
         # Never refer to an invisible parent. Only parent 0 is retained in a short request.
         evidence=evidence[:1]
-        msg=GOAL+"\nYour attempts (only parent 0 available): "+json.dumps(evidence,separators=(",",":"))+"\n"+task
+        msg=b.get("goal",GOAL)+"\nYour attempts (only parent 0 available): "+json.dumps(evidence,separators=(",",":"))+"\n"+task
         prompt=policy.render([dict(role="user",content=msg)])+prefix
         if len(policy.encode(prompt))+width<=4096:return Gen(prompt,n,width,choice,0.8)
     raise RuntimeError("ancestor evidence exceeds context")
@@ -214,7 +216,7 @@ def accept(b,t,seq,text,agent,e,p0,stats,channel,numeric,root):
     elif e.name=="erdos":
         edit="parent"  in (json.loads(root.meta["prefill"]+text.strip()) if not numeric else {})
         stats["edited" if edit else "fresh"]+=1
-        if edit:
+        if edit and not getattr(e,"unlabeled_training",False):
             ref=b["prior"][json.loads(root.meta["prefill"]+text.strip())["parent"]]
             stats["answer_changed" if ref["task"].gold!=t["task"].gold else "answer_preserved"]+=1
     b["items"].append(t)

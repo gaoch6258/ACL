@@ -120,7 +120,7 @@ stride takes every other element. Follow output types. Vary the pipeline and inp
             + prev
         )
         key = code + "\nf(" + ", ".join(map(repr, args)) + ")"
-        gold = self._execute(code, args)
+        gold = None if getattr(self,"unlabeled_training",False) else self._execute(code, args)
         return Task(
             HEADER + key.replace("\nf(", "\nCall: f("),
             gold,
