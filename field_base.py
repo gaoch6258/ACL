@@ -7,16 +7,13 @@ class BaseKnights(FreeKnights):
     prefix = "\n\n</think>\n<answer>\n(1)"
 
     def solver_prompt(self, task):
-        return ("Question: " + task.question +
-                '\nList each person exactly once using the form "(number) Name is a knight" or "(number) Name is a knave". End the list with </answer>.\nAnswer:\n<think>'
-                + self.prefix)
+        from knights_k2 import prompt
+        return prompt(task.question)
 
     def probe_prompt(self, task, probe):
         if probe != "direct":
             raise ValueError(probe)
-        return ("Question: " + task.question +
-                "\nAnswer immediately, no explanation. State each identity in order. End with </answer>.\nAnswer:\n<think>"
-                + self.prefix)
+        return self.solver_prompt(task)
 
     def grade(self,task,response):
         return super().grade(task,self.prefix+response)

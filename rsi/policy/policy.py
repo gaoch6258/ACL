@@ -81,9 +81,21 @@ class Policy:
                 r.allowed_ids, r.fixed_length = self.allowed(g.choice), g.choice.length
             if getattr(self,"use_answer_stop",False) and g.prompt.endswith("<answer>\n(1)"):
                 r.answer_stop=True
+            import knights_k2 as k2
+            names = k2.roster(g.prompt)
+            if names:
+                assert not g.choice and len(names) <= g.max_tokens
+                r.role_k2 = True
+                r.allowed_ids = k2.allowed(self.tokenizer, g.prompt)
+                r.fixed_length = len(names)
             reqs.append(r)
         out = self.backend.generate(reqs) if reqs else []
-        return [[(s.token_ids, self.decode(s.token_ids), s.truncated) for s in samples] for samples in out]
+        if any(r.role_k2 for r in reqs):
+            print('K2_ROLES', k2.audit(self.tokenizer, [g.prompt for g in gens],
+                [[{'ids': s.token_ids} for s in group] for group in out]), flush=True)
+        return [[(s.token_ids, k2.render(g.prompt, s.token_ids, self.tokenizer), False)
+                 if r.role_k2 else (s.token_ids, self.decode(s.token_ids), s.truncated)
+                 for s in samples] for g, r, samples in zip(gens, reqs, out, strict=True)]
 
     # --- synchronisation -----------------------------------------------------------------
     def sync(self):

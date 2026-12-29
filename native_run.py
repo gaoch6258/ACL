@@ -234,7 +234,7 @@ def main():
     if arm.startswith("E"):
         assert bench==("knights" if arm=="E6" else "crux")
         meta.update(sampling=explore.sampling(arm),fork=fork_digest(arm) if formal else None)
-    meta.update(size=3,recipe_size=4,backbone=MANIFEST,prompt_format="bos-question-answer-v1",eos_ids=[128001])
+    meta.update(size=3,recipe_size=4,backbone=MANIFEST,prompt_format="octo-knights-k2",eos_ids=[128001])
     from transformers import AutoTokenizer
     meta['input_manifest']=check_inputs(AutoTokenizer.from_pretrained(pc.model,local_files_only=True),env)
     previous = None

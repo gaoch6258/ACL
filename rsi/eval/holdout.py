@@ -9,6 +9,7 @@ from rsi.policy.policy import Gen
 
 
 def evaluate(env, policy, comm, splits, max_tokens, out: Path, round_: int, questions: int, limit: int = 0, archive=False) -> dict:
+    archive = archive or env.name == "knights"
     results = {}
     for split in splits:
         tasks = env.holdout(split)

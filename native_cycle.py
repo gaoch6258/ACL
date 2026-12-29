@@ -1,4 +1,5 @@
 """Independent initiation. All comparisons finish before any optimizer step."""
+import knights_k2 as k2
 import math
 import random
 from collections import Counter
@@ -130,7 +131,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
                 exp[(x[:64].replace("<","[").replace(">","]"),v)]+=1
                 if learn:
                     row=TrainSample(policy.encode(g.prompt),ids,(v-p)/(sd+1e-4),
-                                    w/(8*(48 if special else 20)),None,"answer")
+                                    w/(8*(48 if special else 20)),k2.allowed(policy.tokenizer,g.prompt),"answer")
                     if t.get("held"):
                         probe_rows.append((row,v))
                     else:

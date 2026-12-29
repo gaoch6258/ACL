@@ -75,7 +75,8 @@ def check_inputs(tok, e):
                 len(ids),
             )
             if e.name == "knights":
-                assert p.endswith("<answer>\n(1)")
+                import knights_k2
+                assert knights_k2.allowed(tok,p) and 3 <= len(knights_k2.roster(p)) <= 7
             h.update(
                 json.dumps([t.key, ids, t.gold], separators=(",", ":")).encode() + b"\n"
             )

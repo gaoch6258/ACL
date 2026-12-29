@@ -1,4 +1,5 @@
 from runtime import fmt
+import knights_k2 as k2
 """P0: one frozen policy per rollout, with four existing balanced updates."""
 import math, torch
 from collections import Counter
@@ -37,7 +38,7 @@ class Online(legacy.Online):
             for x in part:
                 if not x['ids'] or not x['adv']:continue
                 z=TrainSample(self.tokenizer.encode(fmt(x['prompt']),add_special_tokens=False),x['ids'],
-                               x['adv'],x['portion']/weight,role=x['role'].split('-')[0])
+                               x['adv'],x['portion']/weight,allowed_ids=k2.allowed(self.tokenizer,x['prompt']),role=x['role'].split('-')[0])
                 z.branch=x['role']; z.upper=x['hi']
                 live.append(z)
             parts.append(live)

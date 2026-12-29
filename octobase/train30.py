@@ -36,7 +36,10 @@ def check():
         assert len(tasks)==total
         for t in tasks:
             p=panel.solver_prompt(t)
-            if bench=='knights':p=knight_input(p)
+            if bench=='knights':
+                import knights_k2 as k2
+                p=knight_input(p)
+                assert k2.allowed(tok,p) and 3<=len(k2.roster(p))<=7
             if not isinstance(p,str):
                 assert len(p)==1
                 p='Question: '+p[0]['content']+'\nAnswer:\n'
@@ -61,7 +64,7 @@ def round30(e,f,st):
     assert 0<=len(d['results'])<=delta<=left
     return d,delta,stats
 def main():
-    cfg=dict(OPTIONS,method=arm,bench=bench,seed=17,questions=BUDGET,G=8,cap=CAP[bench],eval_seqs=24,eval_interval=1024,budget_unit='solver_queries',
+    cfg=dict(OPTIONS,protocol="octo-knights-k2",method=arm,bench=bench,seed=17,questions=BUDGET,G=8,cap=CAP[bench],eval_seqs=24,eval_interval=1024,budget_unit='solver_queries',
         release=os.environ['OCTO_SHA'],panel_sha=sha(Path(os.environ['OCTO_PANELS'])/(bench+'.json')))
     if arm=='OctoVD':cfg.update(votes=vd.VOTES,retention=vd.ALPHA['4'],early=vd.EARLY)
     if arm=='OctoAgent0':cfg.update(teacher_votes=5,schedule='fast26')

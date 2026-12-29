@@ -3,6 +3,7 @@
 set -euo pipefail
 umask 077
 [[ $# == 4 && $1 =~ ^[0-9]+$ && $3 == /* && $4 =~ ^(V[1-7]|E[1-6]|O[1-7]|H[0-5]|H0F|F2|F2ND|F3|F4|F4ND)$ ]]
+[[ $2 == knights && $3 == *[kK]2* ]]
 gpu=$1 bench=$2 arm=$4
 [[ $arm == F4 && ${INA_F_SIZE:-4} == 4 ]]
 export INA_F_SIZE=4

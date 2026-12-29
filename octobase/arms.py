@@ -8,7 +8,7 @@ from propose import TOPIC
 from contracts import response, knight_prompt
 
 def instruction(b):
-    return TOPIC[b] if b!='knights' else ('Knights and Knaves. Use distinct English first names. Each person is either a truthful knight or a lying knave. Give each statement and ask for the unique identity of every person.')
+    return TOPIC[b] if b!='knights' else ('Knights and Knaves. Use distinct English first names. Start with a line listing everyone, for example Speakers: Alina, Ben, Clara. Then give the statements on new lines. Each person is either a truthful knight or a lying knave. Give each statement and ask for the unique identity of every person.')
 
 def solve_prompt(e,b,q,h=''):
     text=q+('\nHint: '+h if h else '')
@@ -63,6 +63,10 @@ def generate(e,f,b,tag,n,hints=False):
         q,sep,rest=a['y'].partition('</question>')
         h=re.search(r'<hint>(.*?)</hint>',rest,re.S)
         if not sep or not q.strip() or (hints and not (h and h[1].strip())):continue
+        if b=='knights':
+            from knights_k2 import players
+            try:players(q.strip())
+            except ValueError:continue
         valid.append((i,q.strip(),h[1].strip() if hints else ''))
     f.serve()
     return p,g,valid

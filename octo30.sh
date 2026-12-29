@@ -1,7 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 umask 077
-[[ $# == 4 && $1 =~ ^[0-9]+$ && $2 =~ ^Octo(Agent0|GRPO|VD|CP)$ && $3 =~ ^(crux|knights|erdos|omega6)$ && $4 == /* ]]
+[[ $# == 4 && $1 =~ ^[0-9]+$ && $2 =~ ^Octo(Agent0|VD|CP)$ && $3 =~ ^(crux|knights|erdos|omega6)$ && $4 == /* ]]
+[[ $3 == knights && $4 == *[kK]2* ]]
 cd "$(dirname "$0")"
 export RSI_NODE_CACHE="${RSI_NODE_CACHE:-/tmp/gch-rsi-cache-$UID}"
 export OCTO_ARM="$2" INA_BENCH="$3" GB_MODEL="$RSI_NODE_CACHE/models/OctoThinker-3B-Hybrid-Base"
@@ -16,11 +17,7 @@ py="$NATIVE_ENV/bin/python"
 [[ -x "$py" && -s "$GB_MODEL/config.json" ]]
 if [[ ${O30_CHECK:-0} == 1 ]];then
  export CUDA_VISIBLE_DEVICES=""
- if [[ $2 == OctoGRPO ]];then
-  "$py" -c 'import os,train_fixed as t; t.build(os.environ["INA_BENCH"],t.Path(os.environ["GRPO_DATA"]));print("GRPO_CPU_PASS")'
- else
-  "$py" octobase/train30.py --check
- fi
+ "$py" octobase/train30.py --check
  exit
 fi
 mkdir -p "$4/formal" "$4/logs"
@@ -33,5 +30,4 @@ export INA_EXPECTED_UUID="$(nvidia-smi -i "$1" --query-gpu=uuid --format=csv,noh
 export TMPDIR="$RSI_NODE_CACHE/tmp" OCTO_CK="$RSI_NODE_CACHE/o30-ckpt/$(echo "$4"|sha256sum|cut -c1-20)/session-$$"
 mkdir -p "$TMPDIR" "$OCTO_CK"
 echo "$$" >"$4/train.pid"
-if [[ $2 == OctoGRPO ]];then exec "$py" -u train_fixed.py "$GB_OUT";fi
 exec "$py" -u octobase/train30.py
