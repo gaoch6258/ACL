@@ -2,11 +2,13 @@
 from collections import Counter
 from statistics import fmean
 import math
+import paper29 as pp
 
 ARMS = ('F4', 'F4ND')
 PINS = sorted(set(range(0,501,25)) | {1,40,41,76,77,80,81})
 def update_b(step):
     assert 1 <= step <= 500
+    if pp.FROZEN and step>76:return False
     return step <= 40 or (step-1)%40 >= 36
 
 def boundary(step):
@@ -24,7 +26,7 @@ def summary(stats,bench,step):
     assert len(a)==12 and len(b)==48
     def side(xs):
         return dict(n=len(xs),q=fmean(x['utility'] for x in xs),
-                    hits=[sum(x['hits']==h for x in xs) for h in range(9)],
+                    hits=[sum(x['hits']==h for x in xs) for h in range(pp.G+1)],
                     complete_mixed=sum(bool(x['complete_mixed']) for x in xs),
                     copies=sum(bool(x['copy']) for x in xs),
                     fallback=sum(x['attempt']>=2 for x in xs),

@@ -1,5 +1,7 @@
 """Independent initiation. All comparisons finish before any optimizer step."""
 import math
+import paper29 as pp
+from paper29 import G
 import random
 from collections import Counter
 from field_budget import BANDS
@@ -56,6 +58,8 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
         anchors = [dict(obj=x["obj"],sig=signature(e.name,x["obj"])) for x in refs] + list(prior)
         b = dict(i=i,prior=list(prior),refs=refs,anchors=anchors,items=[],errors=[],
                  goal=GAP_GOAL if gap and (not special or i==1) else GOAL)
+        if G!=8:
+            b["goal"]=GOAL[:GOAL.index("Each is tried")]+f"Each is tried {G} times. For fraction correct p, quality Q=4*p*(1-p), maximal at {G//2}/{G}. "+GOAL[GOAL.index("Aim for meaningful"):]
         if (arm=='F3' or slow) and e.name=='knights':
             b['name_seed']=180000+16*r+4*i+slot
         if draft is not None:
@@ -103,7 +107,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
     def solve(i,ts,learn=True):
         select(i)
         prompts=[oe.concise(t["prompt"]) if arm=="O7" and i==2 else t["prompt"] for t in ts]
-        requests = [Gen(policy.render(p),8,e.solver_max_tokens) for p in prompts]
+        requests = [Gen(policy.render(p),G,e.solver_max_tokens) for p in prompts]
         def grade(t,s,probe=False):
             try:
                 g=e.grade_probe(t["task"],s,"direct") if probe else e.grade(t["task"],s)
@@ -111,9 +115,9 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             except (TypeError,ValueError,OverflowError,RecursionError):
                 return 0 if probe else (0,None)
         for t,g,ans in zip(ts,requests,policy.generate(requests),strict=True):
-            assert len(ans)==8 and "solver" not in t
+            assert len(ans)==G and "solver" not in t
             vs,keys=zip(*(grade(t,s) for _,s,_ in ans))
-            weights=[1.]*8
+            weights=[1.]*G
             if arm=="V5":
                 weights=seven.weights([None if a[2] else key for a,key in zip(ans,keys)],aux)
                 t["weights"]=weights
@@ -121,8 +125,8 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
                 channels["consensus_half"]+=weights.count(.5)
             probe_rows=[]
             h=sum(vs)
-            p=h/8
-            sd=math.sqrt(8*p*(1-p)/7)
+            p=h/G
+            sd=math.sqrt(G*p*(1-p)/(G-1))
             exp=Counter()
             for (ids,s,_),v,w in zip(ans,vs,weights,strict=True):
                 assert ids
@@ -130,7 +134,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
                 exp[(x[:64].replace("<","[").replace(">","]"),v)]+=1
                 if learn:
                     row=TrainSample(policy.encode(g.prompt),ids,(v-p)/(sd+1e-4),
-                                    w/(8*(48 if special else 20)),None,"answer")
+                                    w/(G*(48 if special else 20)),None,"answer")
                     if t.get("held"):
                         probe_rows.append((row,v))
                     else:
@@ -139,13 +143,13 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
                 held.append((t,probe_rows))
             complete=[v for v,a in zip(vs,ans) if not a[2]]
             t.update(complete_hits=sum(complete),complete_mixed=0<sum(complete)<len(complete))
-            t.update(hits=h,solver=i,raw_q=quality(h),utility=0. if gap and learn else quality(h),
+            t.update(hits=h,solver=i,raw_q=(4*p*(1-p)),utility=0. if gap and learn else (4*p*(1-p)),
                      direct_hits=None,truncated=sum(a[2] for a in ans),
                      experience=[[x,bool(v),n] for (x,v),n in exp.most_common()])
             if arm in oe.FEEDBACK and i==2:
                 t["wrong"]=Counter(k for k,v in zip(keys,vs) if type(k) is int and not v and abs(k)<10**16).most_common(3)
             seen.append(t)
-        mixed = [t for t in ts if 0<t["hits"]<8]
+        mixed = [t for t in ts if 0<t["hits"]<G]
         if gap and mixed and learn:
             # Probe RNG must not consume the normal rollout stream.
             be=policy.backend
@@ -155,7 +159,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             for t,ans in zip(mixed,policy.generate(req),strict=True):
                 assert len(ans)==4
                 t["direct_hits"]=sum(grade(t,s,True) for _,s,_ in ans)
-                t["utility"]=t["hits"]/8-t["direct_hits"]/4
+                t["utility"]=t["hits"]/G-t["direct_hits"]/4
                 channels["probe_samples"]+=4
             be.calls=calls
 
@@ -266,7 +270,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             scale=math.sqrt(getattr(memory,"future_ms",0.25)+1e-6)
             live=max(ds)-min(ds)>1e-9
             adv=[(-0.5 if t["copy"] else (d/scale if live else 0.)) for t,d in zip(items,ds)]
-            if arm in higher.NO_DELAY:
+            if arm in higher.NO_DELAY or not pp.DELAY:
                 adv=[-0.5 if t["copy"] else 0. for t in items]
             adv.extend([-1.]*len(errors))
         elif arm in ("E6","O6"):
@@ -343,9 +347,9 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
         import omega_coverage as cov
         coverage=cov.summarize(band,seen)
         assert all(coverage.get(k,0)>=15 for k in cov.SLOTS[band])
-    return samples,dict(arm=arm,unique=60,solver_samples=480,mode=mode,band=band,
+    return samples,dict(arm=arm,unique=60,solver_samples=60*G,mode=mode,band=band,
         coverage=coverage,channels=dict(channels),proposals=channels["json_draws"]+channels["digits_draws"]+channels["edits_draws"],
         invalid=sum(reasons.values()),reasons=dict(reasons),copies=sum(t["copy"] for t in seen),
-        distinct=len({t["key"] for t in seen}),mixed=sum(0<t["hits"]<8 for t in seen),
-        mean_p=mean([t["hits"]/8 for t in seen]),future=future,sets=records,
+        distinct=len({t["key"] for t in seen}),mixed=sum(0<t["hits"]<G for t in seen),
+        mean_p=mean([t["hits"]/G for t in seen]),future=future,sets=records,
         draft_only=[ [t["obj"] for t in b["items"]] for b in drafts] if special else [])

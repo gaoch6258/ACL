@@ -147,7 +147,7 @@ class VLLMBackend(Backend):
         from vllm.inputs import TokensPrompt
         self.calls += 1
         stream = self.native and self.omega_stream and requests and all(
-            r.n == 8 and r.max_tokens == getattr(self,"stream_tokens",2048) and not r.greedy and r.allowed_ids is None
+            r.n == getattr(self,"paper_g",8) and r.max_tokens == getattr(self,"stream_tokens",2048) and not r.greedy and r.allowed_ids is None
             for r in requests)
         # The C matrices are still three logical calls of 16, each with its original seeds.
         combined = stream and len(requests) == 48

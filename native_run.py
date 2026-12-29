@@ -1,4 +1,5 @@
 import os, sys
+import paper29 as pp
 
 if (
     len(os.environ["CUDA_VISIBLE_DEVICES"].split(",")) != 1
@@ -232,6 +233,7 @@ def main():
     if arm.startswith("E"):
         assert bench==("knights" if arm=="E6" else "crux")
         meta.update(sampling=explore.sampling(arm),fork=fork_digest(arm) if formal else None)
+    pp.describe(meta)
     previous = None
     if comm.is_main:
         if (out / "config.json").exists():
@@ -253,6 +255,7 @@ def main():
         torch.cuda.empty_cache()
     policy=BasePolicy(pc,seed=17,learner=group[0])
     policy.backend.omega_stream = arm in oe.ARMS or omega_h or graph_h or final
+    policy.backend.paper_g=pp.G
     if final:policy.backend.stream_tokens=env.solver_max_tokens
     if graph_h:
         policy.backend.stream_tokens=1024
@@ -270,7 +273,7 @@ def main():
     importing=bool(not resume and meta.get('fork'))
     stage_ref=None
     if importing or resume:
-        state=fork_state(meta) if importing else torch.load(resume,map_location="cpu",weights_only=False)
+        state=pp.restore(meta) if importing else torch.load(resume,map_location="cpu",weights_only=False)
         state_meta_old = state["meta"] != meta
         if not importing:
             assert state["meta"]==meta or (previous and state["meta"]==previous)
@@ -324,8 +327,9 @@ def main():
     initial = check()
     if importing:
         assert initial==saved_digests
-        atomic(out/"fork.json",dict(round=r,questions=q,digests=initial,sha256=meta['fork'],source="H0" if is_h else "V6"))
+        atomic(out/"fork.json",dict(round=r,questions=q,digests=initial,sha256=meta['fork'],source="F4-R76"))
         atomic(out/"evals.jsonl","".join(json.dumps(x)+"\n" for x in history))
+        atomic(out/"zero.json",meta["source_zero"])
         print("INA_FORK",r,q,meta["fork"],flush=True)
     if resume:
         assert initial == saved_digests
@@ -463,7 +467,7 @@ def main():
                 continue
             assert r==step,'missing earlier acceptance record'
             mirror.flush()
-            status=check(out,bench,arm,inline_round=step)
+            status=pp.accept(out,meta,step)
             status['included_in_budget']=True
             atomic(record,status)
             print('INA_ACCEPTED',r,q,status['trial_qph'],flush=True)
@@ -519,7 +523,7 @@ def main():
             len(samples) == 3
             and n == 60
             and n <= budget - q
-            and stats["solver_samples"] == 8 * n
+            and stats["solver_samples"] == pp.G * n
         )
         assert all(x == n for x in comm.all_gather(n))
         gen = time.monotonic() - tic
@@ -617,7 +621,7 @@ def main():
         if pending:
             assess()
         pin_if_due()
-        if r in (1,3,10):validate_inline()
+        if r in meta["acceptance_rounds"]:validate_inline()
         if halted:
             break
     comm.barrier()

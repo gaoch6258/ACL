@@ -62,6 +62,8 @@ def request(policy, b, root, numeric, n, slot=None, edit=False):
                     "problem meeting the requested constraints. Your attempts: "
                     + json.dumps(evidence, separators=(",", ":")) + "\n")
         msg += b.get("feedback","") + task
+        from paper29 import G
+        if G!=8:msg=msg.replace("correct_out_of_8",f"correct_out_of_{G}")
         prompt = policy.render([dict(role="user", content=msg)]) + prefix
         if len(policy.encode(prompt)) + width <= 4096:
             return Gen(prompt, n, width, choice, 0.8)

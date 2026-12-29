@@ -4,8 +4,9 @@ import math
 
 
 def quality(hits):
-    assert 0 <= hits <= 8
-    return hits * (8 - hits) / 16
+    from paper29 import G
+    assert 0<=hits<=G
+    return 4*hits*(G-hits)/(G*G)
 
 
 def credit(variant, rows):
