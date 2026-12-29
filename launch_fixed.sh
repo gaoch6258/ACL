@@ -3,6 +3,7 @@
 set -euo pipefail
 umask 077
 [[ $# == 4 && $1 =~ ^[0-9]+$ && $3 == /* && $4 =~ ^(TTRL|EMPO)$ && $2 =~ ^(crux|erdos)$ ]] || exit 2
+[[ $2 == crux && $4 == TTRL && -z ${INA_TTRL_CONTINUATION:-} ]] || exit 2
 gpu=$1 bench=$2 size=4 arm=$4
 target="${3%/}/vote5/$arm/4b/$bench/seed-17"
 export INA_TRAIN_SEED=17

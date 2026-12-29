@@ -112,13 +112,11 @@ def main(out):
     meta=dict(arm=os.environ['INA_ARM'],label_source='unlabeled-train-bank',size=size,bench=b,versions=vs,sources=sources,hashes=hashes,
               config=cfg.to_dict(),train_max_seqs=24,eval_max_seqs=24)
     config=out/'config.json'
-    mode29=os.getenv("INA_TTRL_CONTINUATION","")
-    if mode29:
-        if mode29!=MODE29:raise ValueError("unknown continuation")
-        meta["continuation"]=dict(reward=MODE29,after_groups=1248,previous="strict-5-of-8")
-        if json.loads(config.read_text())!=migration_meta(meta):
-            raise ValueError("unexpected base configuration or source hashes")
-        config=out/"config.mode29.json"
+    if b!="crux" or meta["arm"]!="TTRL" or os.getenv("INA_TTRL_CONTINUATION"):
+        raise ValueError("fresh CRUX TTRL only")
+    mode29=True
+    meta["reward_rule"]=MODE29
+    meta["after_groups"]=0
     if config.exists():assert json.loads(config.read_text())==meta
     else:atomic(config,meta)
     torch.manual_seed(17)
@@ -140,7 +138,7 @@ def main(out):
     resume=mirror.resume_path()
     if resume:
         z=torch.load(resume,map_location='cpu',weights_only=False)
-        migrate=migration_state(z,meta) if mode29 else False
+        migrate=False
         if not migrate:assert z['meta']==meta
         if migrate:
             saved=mirror.remote/resume.name
@@ -162,7 +160,7 @@ def main(out):
             miss=0
         if miss>=8:raise RuntimeError('no signal, needs review')
     else:
-        if mode29:raise ValueError("continuation requires checkpoint")
+        assert not (out/"evals.jsonl").exists()
         assert not (out/'rounds').exists()
         random.seed(17);np.random.seed(17);torch.manual_seed(17)
     policy.version=r-1
@@ -206,7 +204,7 @@ def main(out):
         if common.stopping or (out.parent/'HOLD').exists():break
         assert offset==q and idx==r+1
         begin=time.monotonic()
-        gate=idx in (1,3,10) or (mode29 and (idx in (40,42,49) or steps==8))
+        gate=idx in (1,3,10)
         before=digest() if gate else None
         stats=update(env,policy,learner,comm,batch,bool(mode29))
         if mode29:
@@ -239,7 +237,7 @@ def main(out):
             if r>=3:
                 assert steps>0
                 assert stats['qph']>=100 or stats['stream']['tokens']/stats['stream']['sec']>=300
-            gate_folder='mode29-checks' if mode29 else 'acceptance'
+            gate_folder='acceptance'
             atomic(out/gate_folder/f'r{r}.json',dict(groups=q,optimizer_steps=steps,qph=stats['qph'],
                 sha256=ck,train_pre=be.check_preemption(),eval_pre=history[-1]['eval_preemptions']))
         if miss>=8:raise RuntimeError('8 consecutive rounds without an update')
