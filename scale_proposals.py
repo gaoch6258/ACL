@@ -1,4 +1,5 @@
 """Macro-constrained INA. Both spellings condition on the same solve evidence."""
+import seed_plan as sp
 from collections import Counter
 import json
 import omega_coverage as cov
@@ -75,7 +76,7 @@ def request(policy, b, root, numeric, n, slot=None, edit=False):
 
 
 def fill(policy, e, mode, band, agent, batches, reasons, stats, sampler="standard", mask_seed=0):
-    root = make_root(e, band, 17)
+    root = make_root(e, band, sp.TRAIN)
     demo = root.meta["demo"]
     if e.name == "omega6":
         demo = [band, demo]
@@ -150,7 +151,7 @@ def fill(policy, e, mode, band, agent, batches, reasons, stats, sampler="standar
                         obj = [band, obj]
                     if e.name == "erdos":
                         obj["query"] = band[0]
-                    t = build(e, obj, mode, seed=b.get('name_seed',17))
+                    t = build(e, obj, mode, seed=b.get('name_seed',sp.TRAIN))
                     if 'name_seed' in b:
                         t['name_seed']=b['name_seed']
                     if edit:

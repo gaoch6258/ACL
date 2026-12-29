@@ -1,4 +1,5 @@
 """F3. One staged proposer, identical paired inspiration protocol across four tasks."""
+import seed_plan as sp
 import math
 
 ARMS = ('F3',)
@@ -60,7 +61,7 @@ def check(rows,bench):
 
 def name_seed(step,chain,col):
     # The four paired revisions in a column share the same formatter RNG stream.
-    return 170000+step*16+chain*4+col
+    return sp.stream(170000+step*16+chain*4+col)
 
 def omega_prompt(band, target):
     import omega_edits as oe

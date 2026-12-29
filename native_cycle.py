@@ -1,4 +1,5 @@
 """Independent initiation. All comparisons finish before any optimizer step."""
+import seed_plan as sp
 import math
 import random
 from collections import Counter
@@ -38,14 +39,14 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
     band = bands[(r-1)%len(bands)]
     if trial and e.name!="erdos" and r==3 and (arm in ("V1","H5") or (arm in higher.ARMS and e.name=="omega6")):
         band=bands[0]  # exercise inherited parent on a resumed process
-    aux=random.Random(f"seven-17-{r}")
+    aux=random.Random(f"seven-{sp.TRAIN}-{r}")
     probe_round=arm=="V7" and (r>=2 if trial else
-        (r-1)%4==random.Random(f"probe-17-{(r-1)//4}").randrange(4))
+        (r-1)%4==random.Random(f"probe-{sp.TRAIN}-{(r-1)//4}").randrange(4))
     hold=[aux.randrange(4) for _ in AG] if probe_round else [-1]*3
     held=[]
     mode = "code_o" if e.name=="crux" else band if e.name=="omega6" else e.name
     topic = (mode,band)
-    rng = random.Random(f"set-17-{r}")
+    rng = random.Random(f"set-{sp.TRAIN}-{r}")
     hist = [memory.refs(topic,rng) for _ in AG]
     channels,reasons = Counter(), Counter()
     seen,records = [],[]
@@ -57,7 +58,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
         b = dict(i=i,prior=list(prior),refs=refs,anchors=anchors,items=[],errors=[],
                  goal=GAP_GOAL if gap and (not special or i==1) else GOAL)
         if (arm=='F3' or slow) and e.name=='knights':
-            b['name_seed']=180000+16*r+4*i+slot
+            b['name_seed']=sp.stream(180000+16*r+4*i+slot)
         if draft is not None:
             b.update(width=1,draft=draft["obj"])
             anchors.append(draft)
@@ -97,7 +98,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             if final:
                 sampler='standard' if e.name=='omega6' or (slow and e.name=='erdos') else 'E3'
             b_call+=1
-        fill(policy,e,mode,band,i,bs,reasons,channels,sampler,1700000+10*r+b_call)
+        fill(policy,e,mode,band,i,bs,reasons,channels,sampler,sp.stream(1700000+10*r+b_call))
         assert all(len(b["items"])==b.get("width",4) for b in bs)
 
     def solve(i,ts,learn=True):
@@ -167,7 +168,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
             final_two.seed(memory,topic,drafts,r)
         propose(1,drafts)
         if final:
-            order=random.Random(f"draft-order-17-{r}")
+            order=random.Random(f"draft-order-{sp.TRAIN}-{r}")
             for b in drafts: order.shuffle(b["items"])
         solve(1,[t for b in first for t in b["items"]],False)
     else:

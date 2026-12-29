@@ -1,4 +1,5 @@
 import os, sys
+import seed_plan as sp
 
 if (
     len(os.environ["CUDA_VISIBLE_DEVICES"].split(",")) != 1
@@ -49,11 +50,11 @@ def atomic(p, obj, binary=False):
 
 
 def actors(cfg):
-    torch.manual_seed(17)
+    torch.manual_seed(sp.TRAIN)
     a = Learner(cfg.policy, cfg.propose.temperature)
     group = [a]
     for i in [1, 2]:
-        torch.manual_seed(17 + i)
+        torch.manual_seed(sp.role(i))
         a.model.add_adapter(names[i], copy.deepcopy(a.model.peft_config["default"]))
         a.model.set_adapter(names[i])
         b = copy.copy(a)
@@ -89,7 +90,7 @@ class Router:
         assert i in (0, 1, 2)
         self.counts()
         self.active = i
-        self.be.seed = 17 + i + 10000 * self.comm.rank
+        self.be.seed = sp.role(i,self.comm.rank)
         self.be.calls = self.calls[i]
         self.be.lora = self.requests[i]
         self.policy.learner = self.group[i]
@@ -180,7 +181,7 @@ def main():
             "policy.gradient_checkpointing=true" if large or graph_h else "policy.gradient_checkpointing=false",
             "policy.lr=0.00001",
             f"run.question_budget={budget}",
-            "run.seed=17",
+            f"run.seed={sp.TRAIN}",
             "run.eval_every_questions=1024",
             "run.save_every=4",
             "run.eval_limit=" + ("0" if formal else "32"),
@@ -194,9 +195,13 @@ def main():
     sizes = tasks.SIZES[bench]
     assert all(len(env.holdout(k)) == n for k, n in sizes.items())
     sources = list(Path("rsi").rglob("*.py")) + list(Path(".").glob("*.py"))
-    meta=dict(arm=arm,special=special,versions=versions,config=cfg.to_dict(),seeds=[17,18,19],
+    meta=dict(arm=arm,special=special,versions=versions,config=cfg.to_dict(),seeds=[sp.role(i) for i in range(3)],
               world=1,eval_max_seqs=24,train_max_seqs=24,
               sources={str(f):hashlib.sha256(f.read_bytes()).hexdigest() for f in sources})
+    if arm=="F4":
+        meta.update(train_seed=sp.TRAIN,eval_seed=sp.EVAL,seed_protocol="f4-v1")
+    elif sp.TRAIN!=17:
+        raise ValueError("nondefault seed outside F4")
     from fork_v6 import fork_digest, fork_state
     import explore, higher
     is_h=arm in higher.ARMS or final
@@ -236,6 +241,8 @@ def main():
     if comm.is_main:
         if (out / "config.json").exists():
             old = json.loads((out / "config.json").read_text())
+            if arm=="F4" and old != meta:
+                raise ValueError("F4 replica config/seed mismatch")
             if old != meta:
                 from omega_release import validate_previous
                 assert formal and arm in oe.ARMS
@@ -251,7 +258,7 @@ def main():
     if graph_h:
         for actor in group:actor.HEAD_CHUNK=meta["head_chunk"]
         torch.cuda.empty_cache()
-    policy=BasePolicy(pc,seed=17,learner=group[0])
+    policy=BasePolicy(pc,seed=sp.TRAIN,learner=group[0])
     policy.backend.omega_stream = arm in oe.ARMS or omega_h or graph_h or final
     if final:policy.backend.stream_tokens=env.solver_max_tokens
     if graph_h:
@@ -304,9 +311,9 @@ def main():
             assert r%f3.CYCLE<=f3.OPEN or stage_ref is not None
         del state
     else:
-        random.seed(17 + comm.rank)
-        np.random.seed(17 + comm.rank)
-        torch.manual_seed(17 + comm.rank)
+        random.seed(sp.TRAIN + comm.rank)
+        np.random.seed(sp.TRAIN + comm.rank)
+        torch.manual_seed(sp.TRAIN + comm.rank)
 
     def fingerprint():
         return [
@@ -376,29 +383,28 @@ def main():
         for label in ("C" if special else "ABC" if r else "A"):
             i="ABC".index(label)
             router.select(i)
-            policy.backend.calls = 0
-            dest = out / "assess" / f"q{q:06d}" / label
-            if comm.is_main:
-                dest.mkdir(parents=True, exist_ok=True)
-                (dest / "evals.jsonl").unlink(missing_ok=True)
-            scores[label] = evaluate(
-                env,
-                policy,
-                comm,
-                list(sizes),
-                env.solver_max_tokens,
-                dest,
-                r,
-                q,
-                limit=cfg.run.eval_limit,
-            )
-            assert all(
-                scores[label][k]["total"] == (cfg.run.eval_limit or n)
-                for k, n in sizes.items()
-            )
-            if "test" in sizes:
-                scores[label] = scores[label]["test"]
-            policy.backend.calls = before[i]
+            with sp.evaluation(policy.backend,i,comm.rank):
+                dest = out / "assess" / f"q{q:06d}" / label
+                if comm.is_main:
+                    dest.mkdir(parents=True, exist_ok=True)
+                    (dest / "evals.jsonl").unlink(missing_ok=True)
+                scores[label] = evaluate(
+                    env,
+                    policy,
+                    comm,
+                    list(sizes),
+                    env.solver_max_tokens,
+                    dest,
+                    r,
+                    q,
+                    limit=cfg.run.eval_limit,
+                )
+                assert all(
+                    scores[label][k]["total"] == (cfg.run.eval_limit or n)
+                    for k, n in sizes.items()
+                )
+                if "test" in sizes:
+                    scores[label] = scores[label]["test"]
         assert router.counts() == before
         if not r and not special:
             scores = dict.fromkeys("ABC", scores["A"])

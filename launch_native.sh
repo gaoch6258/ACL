@@ -38,6 +38,7 @@ export INA_MODEL="$RSI_NODE_CACHE/models/Qwen3-${size}B-Base"
 [[ $(realpath "$NATIVE_ENV") == "$RSI_NODE_CACHE/"* ]]
 exec 9>"$home/active.lock"
 flock -n 9
+"$NATIVE_ENV/bin/python" -I seed_plan.py "$home" "$arm" "$bench" "$size"
 exec 8>"/tmp/field-q3-$UID-$gpu.lock"
 flock -n 8
 test ! -e "$home/formal/DONE"

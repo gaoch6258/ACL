@@ -1,4 +1,5 @@
 """F2 and the matched no-delayed-credit control. Only prior training outcomes are retained."""
+import seed_plan as sp
 import random
 
 import final_four as f4
@@ -11,7 +12,7 @@ def remember(memory, topic, matrices, r):
         memory.f2_cases = {}
     # One descendant per column, sampled independently of reward and origin.
     # A triangular prelude cannot be fed back as a bare linear-system draft.
-    rng = random.Random(f"cases-17-{r}")
+    rng = random.Random(f"cases-{sp.TRAIN}-{r}")
     pools = [None] * 3
     for k, matrix in enumerate(matrices):
         pool = []
@@ -31,7 +32,7 @@ def seed(memory, topic, batches, r):
     pools = getattr(memory,'f2_cases',{}).get(topic)
     if not pools:
         return
-    rng = random.Random(f"columns-17-{r}")
+    rng = random.Random(f"columns-{sp.TRAIN}-{r}")
     for b,pool in zip(batches,pools,strict=True):
         used = set()
         for t in rng.sample(pool,len(pool)):
