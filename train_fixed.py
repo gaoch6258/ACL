@@ -25,11 +25,38 @@ def setup(b, size, model):
         'run.seed=17',f'run.question_budget={BUDGET}','run.eval_every_questions=1024',
         'run.save_every=4','run.eval_limit=0'])
 
-def update(env,policy,learner,comm,batch):
+MODE29 = "crux-unique-repeated-v1"
+
+def migration_meta(meta):
+    """Derive the exact original config, without weakening other source checks."""
+    if (meta["arm"],meta["bench"],meta["size"]) != ("TTRL","crux",4):
+        raise ValueError("wrong run for mode29 migration")
+    old=dict(meta)
+    del old["continuation"]
+    old["sources"]=dict(meta["sources"], **{
+        "train_fixed.py":"b8534e0fa09c68eb86a230a7cd2f6165f7b179c406106045391602f2a41c568c",
+        "majority.py":"c7542dfb99c1b3da39b5ebf01a7d95e9d5534796f09bc29447418a380a6395cd"})
+    return old
+
+def migration_state(z,meta):
+    if z["meta"]==meta:
+        if z["round"]<=39 or z["questions"]<=1248:
+            raise ValueError("invalid continuation boundary")
+        return False
+    if (z["meta"]!=migration_meta(meta) or
+        tuple(z[k] for k in ("round","questions","steps","miss","pending","calls"))!=(39,1248,8,8,False,39)
+        or [e["questions"] for e in z["evals"]]!=[0,1024]):
+        raise ValueError("not the reviewed R39 stop")
+    return True
+
+def update(env,policy,learner,comm,batch,mode29=False):
     requests=[Gen(policy.render(env.solver_prompt(t)),8,env.solver_max_tokens) for t in batch]
     outs=policy.generate(requests)
     stats=[]
     labeler={"TTRL":majority.vote,"EMPO":majority.empo}[os.environ["INA_ARM"]]
+    if mode29:
+        assert os.environ["INA_ARM"]=="TTRL" and env.name=="crux"
+        labeler=majority.unique_mode
     rows=[]; hits=[]; truncated=0; informative=0
     for t,req,answers in zip(batch,requests,outs,strict=True):
         assert len(answers)==8 and all(ids for ids,_,_ in answers)
@@ -85,6 +112,13 @@ def main(out):
     meta=dict(arm=os.environ['INA_ARM'],label_source='unlabeled-train-bank',size=size,bench=b,versions=vs,sources=sources,hashes=hashes,
               config=cfg.to_dict(),train_max_seqs=24,eval_max_seqs=24)
     config=out/'config.json'
+    mode29=os.getenv("INA_TTRL_CONTINUATION","")
+    if mode29:
+        if mode29!=MODE29:raise ValueError("unknown continuation")
+        meta["continuation"]=dict(reward=MODE29,after_groups=1248,previous="strict-5-of-8")
+        if json.loads(config.read_text())!=migration_meta(meta):
+            raise ValueError("unexpected base configuration or source hashes")
+        config=out/"config.mode29.json"
     if config.exists():assert json.loads(config.read_text())==meta
     else:atomic(config,meta)
     torch.manual_seed(17)
@@ -106,7 +140,14 @@ def main(out):
     resume=mirror.resume_path()
     if resume:
         z=torch.load(resume,map_location='cpu',weights_only=False)
-        assert z['meta']==meta
+        migrate=migration_state(z,meta) if mode29 else False
+        if not migrate:assert z['meta']==meta
+        if migrate:
+            saved=mirror.remote/resume.name
+            checksum=sha(saved)
+            if checksum!=sha(resume) or checksum!=(saved.parent/(saved.name+'.sha256')).read_text().strip():
+                raise IOError("R39 durable/local discrepancy")
+            print("MODE29_RESUME",z['round'],z['questions'],z['steps'],checksum,flush=True)
         learner.load_state(z['adapter'],z['optimizer'])
         assert digest()==z['digest']
         r,q,miss,steps,elapsed,history,pending=[z[k] for k in ('round','questions','miss','steps','elapsed','evals','pending')]
@@ -114,8 +155,14 @@ def main(out):
         random.setstate(z['py']);np.random.set_state(z['np'])
         torch.set_rng_state(z['cpu']);torch.cuda.set_rng_state(z['gpu'])
         del z
+        if migrate:
+            # The old streak remains in R39. The new rule has its own 8-round fuse.
+            atomic(out/'mode29-origin.json',dict(round=r,q=q,steps=steps,miss=miss,sha256=checksum,
+                calls=be.calls,evaluations=len(history),adapter_sha256=digest(),policy=MODE29))
+            miss=0
         if miss>=8:raise RuntimeError('no signal, needs review')
     else:
+        if mode29:raise ValueError("continuation requires checkpoint")
         assert not (out/'rounds').exists()
         random.seed(17);np.random.seed(17);torch.manual_seed(17)
     policy.version=r-1
@@ -159,9 +206,16 @@ def main(out):
         if common.stopping or (out.parent/'HOLD').exists():break
         assert offset==q and idx==r+1
         begin=time.monotonic()
-        gate=idx in (1,3,10)
+        gate=idx in (1,3,10) or (mode29 and (idx in (40,42,49) or steps==8))
         before=digest() if gate else None
-        stats=update(env,policy,learner,comm,batch)
+        stats=update(env,policy,learner,comm,batch,bool(mode29))
+        if mode29:
+            ps=stats["pseudo"]
+            stats.update(reward_rule=MODE29, strict_informative=sum(5<=p["top"]<8 for p in ps),
+                tied=sum(p["tied"] for p in ps),valid=sum(p["valid"] for p in ps),
+                top_hist=[sum(p["top"]==n for p in ps) for n in range(9)])
+            assert stats["informative"]==sum(p["informative"] for p in ps)
+            assert stats["train_preemptions"]==0
         nz=sum(v>0 for v in stats['norms'])
         steps+=nz
         miss=0 if nz else miss+1
@@ -171,6 +225,10 @@ def main(out):
         dt=time.monotonic()-begin;elapsed+=dt
         stats.update(round=r,questions=q,epoch=epoch+1,sec=dt,qph=q*3600/elapsed,steps=steps,
                      task_ids=[t.key for t in batch])
+        if gate and mode29:
+            stats['adapter_changed']=before!=digest()
+            assert stats['adapter_changed']==bool(nz)
+            print("MODE29_SIGNAL",r,q,stats['informative'],stats['strict_informative'],nz,stats['adapter_changed'],flush=True)
         atomic(out/'rounds'/f'round-{r:06d}.json',stats)
         pending=q//1024>offset//1024 or q==BUDGET
         print('VOTE_TRAIN',r,q,steps,stats['qph'],flush=True)
@@ -181,7 +239,8 @@ def main(out):
             if r>=3:
                 assert steps>0
                 assert stats['qph']>=100 or stats['stream']['tokens']/stats['stream']['sec']>=300
-            atomic(out/'acceptance'/f'r{r}.json',dict(groups=q,optimizer_steps=steps,qph=stats['qph'],
+            gate_folder='mode29-checks' if mode29 else 'acceptance'
+            atomic(out/gate_folder/f'r{r}.json',dict(groups=q,optimizer_steps=steps,qph=stats['qph'],
                 sha256=ck,train_pre=be.check_preemption(),eval_pre=history[-1]['eval_preemptions']))
         if miss>=8:raise RuntimeError('8 consecutive rounds without an update')
         if common.stopping or (out.parent/'HOLD').exists():break

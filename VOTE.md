@@ -30,3 +30,18 @@ causal claim about the reward alone.
 Run `PYTHONPATH=. python tests/check_vote.py` to test the label boundary and training plumbing.
 Formal GPU startup must check R0, early parameter updates, group coverage, throughput, checkpoint
 integrity and zero train/eval preemptions. Preserve all groups. No discarded warmup.
+
+## CRUX TTRL revision for the R39 continuation
+
+The initial 1,248 groups used five-of-eight. After the reviewed no-signal stop,
+the sole opt-in continuation uses a unique, repeated modal valid answer. All
+singletons, ties and empty votes abstain. A unanimous vote still has no advantage
+variance. The old five-vote coverage is logged in parallel on the same draws.
+This is a mixed-policy continuation and must be labeled as such in comparisons.
+Other methods and Erdős are unchanged. Retain the original checkpoint separately
+before resuming because the rolling mirror retains only three versions.
+
+Use the same launch_fixed.sh command with INA_TTRL_CONTINUATION=crux-unique-repeated-v1
+on the existing CRUX TTRL directory for every subsequent resume. The code validates
+the exact parent metadata, records the transition independently and starts the
+new eight-round no-signal counter only once. The total budget stays at 30,000.
