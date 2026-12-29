@@ -8,6 +8,8 @@ ARMS = ('F4', 'F4ND')
 PINS = sorted(set(range(0,501,25)) | {1,40,41,76,77,80,81})
 def update_b(step):
     assert 1 <= step <= 500
+    if pp.ARM in pp.CADENCE and step>76:
+        return (step-77)%40 < pp.CADENCE[pp.ARM]
     if pp.FROZEN and step>76:return False
     return step <= 40 or (step-1)%40 >= 36
 

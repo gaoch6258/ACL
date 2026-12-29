@@ -23,7 +23,12 @@ with patch.object(explore,'draws',generate):
         assert sum(summary['treated']['hits'])==36 and sum(summary['control']['hits'])==12
         if not pp.DELAY:assert not summary['signal']
         for g in row['sets']:
+            if pp.ARM=='F4L4' and g['role']=='inspire':
+                ds=[t['future'] for t in g['items']]
+                live=max(ds)-min(ds)>1e-9
+                for t in g['items']:
+                    assert t['adv']==(-0.5 if t['copy'] else 4*(t['future']/t['future_scale'] if live else 0.))
             for t in g['items']:
                 assert 0<=t['hits']<=pp.G and t['utility']==quality(t['hits'])
-assert sum(f4.update_b(i) for i in range(1,501))==(40 if pp.FROZEN else 84)
+assert sum(f4.update_b(i) for i in range(1,501))=={'B1':51,'B16':216,'B40':464}.get(pp.ARM,40 if pp.FROZEN else 84)
 print(pp.ARM,pp.G,'ok')
