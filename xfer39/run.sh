@@ -18,7 +18,13 @@ export INA_MODEL="$RSI_NODE_CACHE/models/$base"
 test -s "$INA_MODEL/model.safetensors.index.json"
 export TMPDIR="$RSI_NODE_CACHE/tmp"
 mkdir -p "$TMPDIR" "$5/$2-$3"
-exec 9>"$5/$2-$3/job.lock"
+job="$5/$2-$3"
+if [[ $2 == target ]]; then
+    [[ ${X39_SEED:-} =~ ^390[123]$ ]]
+    job="$job/$X39_SEED"
+    mkdir -p "$job"
+fi
+exec 9>"$job/job.lock"
 flock -n 9
 exec 8>"/tmp/field-q3-$UID-$1.lock"
 flock -n 8
