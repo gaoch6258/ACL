@@ -3,17 +3,19 @@ from pathlib import Path
 import os, json, math
 from rsi.train.local_ckpt import sha
 ARM=os.getenv('PAPER_ARM','')
-FORK=ARM in ('R76ND','R76FB','R76FBND')
+SHUF=ARM in ('R76SHUF','R76FBSHUF')
+FORK=SHUF or ARM in ('R76ND','R76FB','R76FBND')
 START=76 if FORK else 0
 G={'G4':4,'G16':16}.get(ARM,8)
-FROZEN=ARM in ('R76FB','R76FBND')
+FROZEN=ARM=='R76FBSHUF' or ARM in ('R76FB','R76FBND')
 DELAY=ARM not in ('R76ND','R76FBND')
 
 def describe(meta):
-    assert ARM in ('R76ND','R76FB','R76FBND','G4','G16')
+    assert SHUF or ARM in ('R76ND','R76FB','R76FBND','G4','G16')
     assert meta['config']['env']['name']=='crux' and meta['arm']=='F4' and meta['size']==4
     meta.update(paper_arm=ARM,group_size=G,delayed=DELAY,freeze_after=76 if FROZEN else None,
                 start_round=START,acceptance_rounds=[START+i for i in (1,3,10)])
+    if SHUF:meta['credit']='F4SHUF'
     if FROZEN:meta['f4']['total_b']=40
     if FORK:
         pin=Path(os.environ['PAPER_PIN'])
@@ -59,8 +61,28 @@ def accept(out,meta,step):
             assert all(t['adv']==(-.5 if t['copy'] else 0.) for g in row['sets'] if g['role']=='inspire' for t in g['items'])
         assert row['f4']['treated']['n']==36 and row['f4']['control']['n']==12
         assert row['channels']['vd_samples']>0
+        if SHUF:
+            assert verify_shuffle(row) or i<START+3 or any(verify_shuffle(v) for v in rows[:i-START])
     speed=len(rows)/sum(1/r['qph'] for r in rows)
     if len(rows)>=3:
         assert any(z['ranks'][0]['updates'][2]['norm']>0 for z in rows)
         assert speed>=100 or sum(x['tokens'] for r in rows for x in r['stream'])/sum(x['sec'] for r in rows for x in r['stream'])>=300
     return dict(arm='F4',paper_arm=ARM,groups=step*60,trial_qph=speed,sha256=digest,sources=meta['sources'])
+
+def verify_shuffle(row):
+    panels=sorted((b for b in row['sets'] if b['role']=='inspire'),key=lambda b:b['chain'])
+    ts=[t for b in panels for t in b['items']]
+    assert len(ts)==12
+    eligible=[i for i,t in enumerate(ts) if not t['copy']]
+    ids=[ts[i]['credit_idx'] for i in eligible]
+    assert sorted(ids)==eligible
+    if len(ids)>1: assert all(i!=j for i,j in zip(eligible,ids))
+    gated=[]
+    for b in panels:
+        ds=[t['future'] for t in b['items']]
+        gated.extend(ds if max(ds)-min(ds)>1e-9 else [0.]*4)
+    for i,t in enumerate(ts):
+        value=gated[t['credit_idx']] if len(ids)>1 else 0.
+        expected=-.5 if t['copy'] else value/t['credit_scale']
+        assert abs(t['adv']-expected)<1e-7
+    return sum(gated[i]!=gated[j] for i,j in zip(eligible,ids))

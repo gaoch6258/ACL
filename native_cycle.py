@@ -265,10 +265,12 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
         credit("A3",items)
         errors=b["errors"]
         if row is None:
-            ds=[t["future"] for t in items]
+            ds=[t.get('credit_value',t['future']) for t in items]
             # No within-set recentering of the contrast. The RMS uses past rounds only.
             scale=math.sqrt(getattr(memory,"future_ms",0.25)+1e-6)
-            live=max(ds)-min(ds)>1e-9
+            if pp.SHUF:
+                for t in items:t["credit_scale"]=scale
+            live=pp.SHUF or max(ds)-min(ds)>1e-9
             adv=[(-0.5 if t["copy"] else (d/scale if live else 0.)) for t,d in zip(items,ds)]
             if arm in higher.NO_DELAY or not pp.DELAY:
                 adv=[-0.5 if t["copy"] else 0. for t in items]
@@ -288,7 +290,7 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
                 samples[b["i"]].append(TrainSample(p,ids,z,1/len(adv),allowed,role))
         for (p,ids,allowed),z in zip([t["seq"] for t in items]+errors,adv,strict=True):
             samples[b["i"]].append(TrainSample(p,ids,z,1/len(adv),allowed,role))
-        fields="obj key hits complete_hits complete_mixed raw_q utility direct_hits solver truncated edit_code prelude_depth wrong copy dup reference_similarity adv future control treated col self_edit draft_key draft_source_round target line parent depth mask mask_result weights held gain before after paired q_future name_seed".split()
+        fields="credit_idx credit_value credit_scale obj key hits complete_hits complete_mixed raw_q utility direct_hits solver truncated edit_code prelude_depth wrong copy dup reference_similarity adv future control treated col self_edit draft_key draft_source_round target line parent depth mask mask_result weights held gain before after paired q_future name_seed".split()
         if slow:fields+=['attempt','reward']
         records.append(dict(chain=chain,row=row,role=role,author=b["i"],trained_rejects=len(errors),
                             items=[{k:t[k] for k in fields if k in t} for t in items]))
@@ -324,7 +326,12 @@ def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None)
                     channels["paired"]+=1
             future.append(x["future"])
             log_and_train(b,k,l)
-        log_and_train(first[k],k,None)
+        if not pp.SHUF:log_and_train(first[k],k,None)
+    if pp.SHUF:
+        import ablation28
+        raw=ablation28.assign('F4SHUF',r,first)
+        assert r>76 and raw==future
+        for k in range(3):log_and_train(first[k],k,None)
     memory.future_ms=.95*getattr(memory,"future_ms",.25)+.05*mean([d*d for d in future])
     for t in seen:
         s=t["sig"]
