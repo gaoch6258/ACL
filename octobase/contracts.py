@@ -35,7 +35,8 @@ def knight_input(p):
     assert p.startswith(HEADER) and p.endswith('<think>')
     return knight_prompt(p.split('<|im_start|>user\n',1)[1].split('<|im_end|>',1)[0].strip())
 def knight_prompt(q):
-    return ('Question: '+q+'\nList each person exactly once using the form "(number) Name is a knight" or "(number) Name is a knave". End the list with </answer>.\nAnswer:\n<think>'+PREFILL)
+    from knights_k2 import prompt
+    return prompt(q)
 
 def identity(s,expected=None):
     with contextlib.redirect_stdout(io.StringIO()):

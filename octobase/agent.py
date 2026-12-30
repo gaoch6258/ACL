@@ -50,13 +50,19 @@ def propose(e,b,tag,count,n,declare):
     p=('Design a challenging, original problem for a solver with access to Python. It must have a unique verifiable result.\n'
        +schema(b)+'\nReturn just the JSON instance inside <question>...</question>.'
        +('\nDetermine its correct answer as well.' if declare else '')+'\n<question>'+FIRST[b])
+    prefix=FIRST[b]
+    if b=='crux':
+        prefix='{"code":"def f(x): return '
+        p=('Create one challenging Python return expression using x, then specify one JSON input x. '
+           'One line only. No imports or explanation. Finish with </question>. '
+           'Output syntax: {"code":"def f(x): return EXPRESSION","x":INPUT}</question>\n<question>'+prefix)
     group=e.gen(tag,[p]*count,n,768)
     data=[]
     for samples in group:
         for a in samples:
             row=dict(turns=[(p,a)],t=None,claim=None,raw=a['y'])
             try:
-                s=FIRST[b]+a['y'].split('</question>')[0].strip()
+                s=prefix+a['y'].split('</question>')[0].strip()
                 if '<|' in s or len(s)>8000:raise ValueError()
                 _,end=json.JSONDecoder().raw_decode(s)
                 if s[end:].strip():raise ValueError()

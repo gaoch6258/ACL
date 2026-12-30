@@ -83,6 +83,8 @@ class Engine:
                 stops=['</answer>']
         params=[SamplingParams(n=n,temperature=0 if greedy else 1.,max_tokens=caps[i],stop=stops,
                                include_stop_str_in_output=True,seed=(int(key[:7],16)+i*n),stop_token_ids=[128001]) for i in range(len(inp))]
+        import knights_k2 as k2
+        k2.sampling(self.tok,prompts,params,SamplingParams)
         sched=self.llm.llm_engine.scheduler
         assert len(sched)==1
         sc=sched[0].scheduler_config
@@ -104,7 +106,8 @@ class Engine:
         # Scoring sees the full tagged answer. Only sampled ids enter the learner.
         rows=[[dict(y=('<answer>' if vd_answer else '')+o.text,ids=list(o.token_ids),stop=o.finish_reason) for o in s.outputs] for s in outs]
         assert len(rows)==len(prompts) and all(len(r)==n for r in rows)
-        info=dict(tag=tag,worst=worst,blocks=kv.num_gpu_blocks,preemptions=preempt,before=n0,limit=limit,restored=sc.max_num_seqs,
+        k2.unpack(self.tok,prompts,rows)
+        info=dict(k2=k2.audit(self.tok,prompts,rows),tag=tag,worst=worst,blocks=kv.num_gpu_blocks,preemptions=preempt,before=n0,limit=limit,restored=sc.max_num_seqs,
                   truncated=sum(x['stop']=='length' for r in rows for x in r),model=self.label,cap=cap,n=n,groups=len(rows),
                   tokens=sum(len(x['ids']) for r in rows for x in r),sec=round(time.time()-started,2))
         print('GENERATED',info,flush=True)

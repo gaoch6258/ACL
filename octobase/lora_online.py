@@ -1,4 +1,5 @@
 from runtime import fmt
+import knights_k2 as k2
 """Group B generation and scoring, using the same PEFT learner as Direct."""
 import json
 import math
@@ -113,7 +114,7 @@ class Online(Learner):
             counts = Counter(x['role'] for x in part)
             live = [TrainSample(self.tokenizer.encode(fmt(x['prompt']),add_special_tokens=False),
                                 x['ids'],x['adv'],1/(len(counts)*counts[x['role']]),
-                                role=x['role'].split('-')[0]) for x in part if x['ids'] and x['adv']]
+                                allowed_ids=k2.allowed(self.tokenizer,x['prompt']),role=x['role'].split('-')[0]) for x in part if x['ids'] and x['adv']]
             if not live:
                 continue
             info = self.accumulate(live)

@@ -78,6 +78,12 @@ def main():
         for name,h in json.loads((d/'sha256.json').read_text()).items():assert sha(d/name)==h
     st=f.restore()
     if st is None:st=dict(q=0,step=0,solver_queries=0,empty=0,sec=0.,eval_due=True)
+    def fingerprint():
+        h=hashlib.sha256()
+        for k,v in sorted(f.states['solver'][0].items()):
+            h.update(k.encode());h.update(v.detach().cpu().contiguous().view(torch.uint8).numpy().tobytes())
+        return h.hexdigest()
+    if not st['step']:st['initial_solver']=fingerprint()
     def evaluate():
         r=st['step'];u=st['solver_queries']
         stamp=OUT/f'panel-{r:06d}.ok'
@@ -118,6 +124,8 @@ def main():
             assert f.restore(verify=True)==st
             proof=dict(round=r,queries=u,updates=f.steps,qph=rec['qph'],peak=rec['peak_gib'],preemptions=0,verified=True)
             if r==10 and (not u or not f.steps['solver']):raise RuntimeError('no solver optimization progress at R10')
+            proof['solver_changed']=fingerprint()!=st['initial_solver']
+            if r==10 and not proof['solver_changed']:raise RuntimeError('unchanged solver at R10')
             save(OUT/f'gate-{r:02d}.json',proof)
         if st['empty']>=32:raise RuntimeError('no countable query in 32 rounds')
         if stalled:raise RuntimeError('no solver optimization progress for 20 rounds')
