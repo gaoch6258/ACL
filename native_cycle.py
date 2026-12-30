@@ -32,7 +32,7 @@ AG = range(3)
 def cycle(policy,e,comm,r,select,remaining,memory,arm,trial=False,progress=None):
     import majority
     blind=getattr(e,"unlabeled_training",False)
-    if blind and (arm!="F4" or e.name not in ("crux","erdos")):
+    if blind and (arm!="F4" or e.name not in ("crux","erdos","omega6")):
         raise ValueError("unsupported vote configuration")
     cross,gap,special = ARMS[arm]
     final = arm in final_two.ARMS

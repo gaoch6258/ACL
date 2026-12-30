@@ -76,7 +76,7 @@ class Omega(Env):
         if x > 10**10:
             raise InvalidProposal('operands exceed bound')
         question = f'What is the greatest common factor of {x} and {y}?' + BOX
-        return Task(question, math.gcd(x, y), key=f'gcd:{min(x, y)}:{max(x, y)}', meta=dict(chain_len=len(chain)))
+        return Task(question, None if getattr(self,'unlabeled_training',False) else math.gcd(x, y), key=f'gcd:{min(x, y)}:{max(x, y)}', meta=dict(chain_len=len(chain)))
 
     # --- polygon: colour vertices and pick a rotation question ---------------------------
     def _root_polygon(self, rng, seed):
@@ -106,19 +106,20 @@ class Omega(Env):
 
         def overlap(p, k):
             return sum(c == 'R' and p[(i + k) % n] == 'B' for i, c in enumerate(p))
+        blind=getattr(self,'unlabeled_training',False)
         visible=pattern
         if reverse:pattern=pattern.translate(str.maketrans("RB","BR"))
         if mode == 'fixed':
             ask = f'After a clockwise rotation by {shift} positions, how many red vertices land on originally blue vertices?'
-            ans = overlap(pattern, shift)
+            ans = None if blind else overlap(pattern, shift)
         elif mode == 'max':
             ask = 'Over all clockwise rotations, what is the maximum number of red vertices that land on originally blue vertices?'
-            ans = max(overlap(pattern, k) for k in range(n))
+            ans = None if blind else max(overlap(pattern, k) for k in range(n))
         else:
             ask = ('How many completions of the uncolored vertices with red or blue admit a rotation sending all '
                    'red vertices to originally blue positions in the completed coloring?')
-            ans = 0
-            for colors in itertools.product('RB', repeat=pattern.count('?')):
+            ans = None if blind else 0
+            for colors in (() if blind else itertools.product('RB', repeat=pattern.count('?'))):
                 it = iter(colors)
                 p = ''.join(next(it) if c == '?' else c for c in pattern)
                 ans += any(overlap(p, k) == p.count('R') for k in range(n))
@@ -163,7 +164,7 @@ class Omega(Env):
     def _compile_det(self, root, text):
         import sympy
         m = _matrix(text, 2, 6, 200, square=True)
-        ans = int(sympy.Matrix(m).det()) % 1000
+        ans = None if getattr(self,'unlabeled_training',False) else int(sympy.Matrix(m).det()) % 1000
         question = ('Find the determinant of the following matrix. Round to the nearest integer, then give your '
                     'answer modulo 1000:\n' + _show(m)) + '\n\n' + BOX.strip()
         return Task(question, ans, key='det:' + json.dumps(m, separators=(',', ':')), meta=dict(size=len(m)))
@@ -178,7 +179,7 @@ class Omega(Env):
         import sympy
         m = _matrix(text, 2, 6, 1000)
         question = 'Find the rank of the matrix:\n' + _show(m) + '\n\n' + BOX.strip()
-        return Task(question, int(sympy.Matrix(m).rank()), key='rank:' + json.dumps(m, separators=(',', ':')),
+        return Task(question, None if getattr(self,'unlabeled_training',False) else int(sympy.Matrix(m).rank()), key='rank:' + json.dumps(m, separators=(',', ':')),
                     meta=dict(rows=len(m), cols=len(m[0])))
 
     def _root_factors(self, rng, seed):
@@ -200,12 +201,12 @@ class Omega(Env):
             n *= q
         if n > 10**12:
             raise InvalidProposal('product exceeds bound')
-        if set(sympy.factorint(n))!=set(ps):raise InvalidProposal('factor verification')
+        if not getattr(self,'unlabeled_training',False) and set(sympy.factorint(n))!=set(ps):raise InvalidProposal('factor verification')
         distinct = sorted(set(ps))
         if len(distinct) < 2:
             raise InvalidProposal('needs two different primes')
         question = f'What is the second-largest prime factor of {n}?\n\n' + BOX.strip()
-        return Task(question, distinct[-2], key=f'factors:{n}', meta=dict(primes=len(ps)))
+        return Task(question, None if getattr(self,'unlabeled_training',False) else distinct[-2], key=f'factors:{n}', meta=dict(primes=len(ps)))
 
     def _root_linear2(self, rng, seed):
         return Root(instruction=(
@@ -237,7 +238,7 @@ class Omega(Env):
             lhs = ' + '.join(f'{c}*{x}' for c, x in zip(row, names)).replace('+ -', '- ')
             eqs.append(f'{lhs} = {rhs}')
         question = 'Solve ' + ', '.join(eqs) + f' for {names[0]}.\n\n' + BOX.strip()
-        return Task(question, sol[0], key='linear2:' + json.dumps([m, sol], separators=(',', ':')), meta=dict(n=len(m)))
+        return Task(question, None if getattr(self,'unlabeled_training',False) else sol[0], key='linear2:' + json.dumps([m, sol], separators=(',', ':')), meta=dict(n=len(m)))
 
 
 def _matrix(text, lo, hi, bound, square=False):

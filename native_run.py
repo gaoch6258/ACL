@@ -191,9 +191,12 @@ def main():
     assert pc.role_balance and (pc.lora_rank,pc.lora_alpha)==(16,32)
     data=str(cache/cfg.env.data_dir)
     env=BaseKnights(data_dir=data) if bench=="knights" else tasks.create(bench,data)
-    if arm!="F4" or large or bench not in ("crux","erdos"):
-        raise ValueError("vote release restricted to CRUX/Erdos F4 4B")
+    if arm!="F4" or large or bench not in ("crux","erdos","omega6"):
+        raise ValueError("vote release restricted to CRUX/Erdos/Omega6 F4 4B")
     env.unlabeled_training=True
+    if bench=="omega6":
+        for part in env.parts.values():
+            part.unlabeled_training=True
     assert pc.model==str((cache/"models"/("Qwen3-8B-Base" if large else "Qwen3-4B-Base")).resolve())
     sizes = tasks.SIZES[bench]
     assert all(len(env.holdout(k)) == n for k, n in sizes.items())

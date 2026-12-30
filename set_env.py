@@ -299,10 +299,7 @@ def signature(b, o):
     else:
         m = x[0] if f == "linear2" else x
         shape = (len(m), len(m[0]), *(str([int(v != 0) for v in row]) for row in m))
-        if f == "rank":
-            import sympy
-
-            shape += (int(sympy.Matrix(m).rank()),)
+        # Do not encode a reference rank in diversity or similarity rewards.
     return f, shape, sign(compact([f, x]))
 
 

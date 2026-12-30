@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 [[ $# == 4 && $1 =~ ^[0-9]+$ && $3 == /* && $4 =~ ^(V[1-7]|E[1-6]|O[1-7]|H[0-5]|H0F|F2|F2ND|F3|F4|F4ND)$ ]]
 gpu=$1 bench=$2 arm=$4
-[[ $arm == F4 && ${INA_F_SIZE:-} == 4 && ( $bench == erdos || $bench == crux ) && $3 == */vote5/* ]] || exit 2
+[[ $arm == F4 && ${INA_F_SIZE:-} == 4 && ( $bench == erdos || $bench == crux || $bench == omega6 ) && $3 == */vote5/* ]] || exit 2
 case "$bench" in crux|omega6) ;; knights|erdos) [[ $arm != V7 ]];; *) exit 2;; esac
 cd "$(dirname "$0")"
 mkdir -p "$3/logs"

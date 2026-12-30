@@ -11,9 +11,12 @@ GOAL = ("Teach a student through original complementary exercises. A student tri
         "for meaningful partial agreement, not ambiguity. Vary the reasoning, not just the numbers.")
 
 def key(bench,s):
-    if bench not in ('crux','erdos'):
+    if bench not in ('crux','erdos','omega6'):
         raise ValueError(bench)
     try:
+        if bench=='omega6':
+            from rsi.envs.base import last_boxed_int
+            return last_boxed_int(s)
         if bench=='crux':
             return typed_literal(extract_literal(s))
         x=last_tag(s)

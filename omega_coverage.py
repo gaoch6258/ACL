@@ -26,7 +26,17 @@ HINT = {
 def matches(band, obj, task):
     """Classify actual compiled content, regardless of model output syntax."""
     if band == "rank":
-        n, m, k = len(obj), len(obj[0]), int(task.gold)
+        n, m = len(obj), len(obj[0])
+        if task.gold is None:
+            # Structural independence constraint only, never solve for rank.
+            import sympy
+            a = sympy.Matrix(obj)
+            if (a*a.T if n <= m else a.T*a).det() != 0:
+                return "full"
+            if n == m and n >= 3 and all(map(any,obj)) and all(map(any,zip(*obj))):
+                return "dependent_small" if n <= 4 else "dependent_large"
+            return None
+        k = int(task.gold)
         if k == min(n, m):
             return "full"
         if n == m and n >= 3 and k >= 1 and all(map(any, obj)) and all(map(any, zip(*obj))):
@@ -127,10 +137,10 @@ def summarize(band, rows):
         x = row["obj"][1]
         label = matches(band, x, row["task"]) or "other"
         counts[label] += 1
-        if band=="factors":counts["answer_over_29"]+=int(int(row["task"].gold)>29)
-        if band=="det":counts["nonzero"]+=int(bool(int(row["task"].gold)))
+        if row["task"].gold is not None and band=="factors":counts["answer_over_29"]+=int(int(row["task"].gold)>29)
+        if row["task"].gold is not None and band=="det":counts["nonzero"]+=int(bool(int(row["task"].gold)))
         if band=="polygon":counts["reversed"]+=int(x[-1]=="BR")
-        if band == "rank":
+        if row["task"].gold is not None and band == "rank":
             counts[f"shape{len(x)}x{len(x[0])}_rank{int(row['task'].gold)}"] += 1
         if band == "polygon":
             counts[f"{x[0]}_n{len(x[1])}_unknown{x[1].count('?')}"] += 1
