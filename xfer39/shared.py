@@ -40,16 +40,20 @@ def progress(out,state,n,total,seconds,**fields):
         raise SystemExit(75)
 
 class Runtime:
-    def __init__(self,label,formal,out,target=False):
+    def __init__(self,label,formal,out,target=False,stage=500):
         assert __debug__ and torch.cuda.device_count()==1 and nr.Comm().world==1
         assert str(torch.cuda.get_device_properties(0).uuid).lower().removeprefix('gpu-')==os.environ['INA_EXPECTED_UUID'][4:].lower()
         self.cache=Path(os.environ['RSI_NODE_CACHE'])
         self.label=label
-        state,p=load_pin(formal/'pins/r500')
+        assert stage==500 or (label=='nd' and stage in (40,200,400) and not target)
+        state,p=load_pin(formal/f'pins/r{stage}')
         m=state['meta']
         assert (m['arm'],m['size'],m['delayed'],p['round'],p['bench'],p['mode'],m['seeds'])==(
-            'F4ND' if label=='nd' else 'F4',SIZES[label],label!='nd',500,'crux','E3',[17,18,19])
-        pins={'500':p['sha256']}
+            'F4ND' if label=='nd' else 'F4',SIZES[label],label!='nd',stage,'crux','E3',[17,18,19])
+        pins={str(stage):p['sha256']}
+        if stage!=500:
+            self.start=state['actors'][2]
+            assert self.start['optimizer']['state']
         self.memory=state['memory']
         cfg=from_dict(m['config'])
         cfg.policy.model=str(Path(os.environ['INA_MODEL']).resolve())

@@ -79,7 +79,8 @@ def edit(x,s,i,src,common,inputs):
     if src=='self':result.update(drafts=drafts,draft_stats=ds)
     return result
 
-def train(x,s,d,panels,info,tick):
+def train(x,s,d,panels,info,tick,steps=12):
+    assert steps in (3,12) and len(panels)==steps*4
     b=x.g[2]
     mirror=LocalMirror(d,x.cache/'ckpt',2)
     try:
@@ -95,7 +96,7 @@ def train(x,s,d,panels,info,tick):
         logs=state['steps'] if state else []
         if state:assert state_digest(b)==logs[-1]['after']
         x.publish()
-        for k in range(len(logs),12):
+        for k in range(len(logs),steps):
             t0=time.monotonic()
             torch.manual_seed(seed(s,k,'train'))
             block=panels[4*k:4*k+4]
@@ -116,15 +117,15 @@ def train(x,s,d,panels,info,tick):
             if k==0:mirror.flush()
             tick('update',len(logs),sum(z['seconds'] for z in logs),norm=norm,groups=48*(k+1))
         mirror.flush()
-        assert mirror.resume_path().name=='round-000012.pt'
+        assert mirror.resume_path().name==f'round-{steps:06d}.pt'
         x.router.select(2)
         x.pol.backend.calls=0
         dest=d/'heldout'
         dest.mkdir(exist_ok=True)
         t0=time.monotonic()
-        ev=nr.evaluate(x.env,x.pol,x.comm,['test'],x.env.solver_max_tokens,dest,12,576)['test']
+        ev=nr.evaluate(x.env,x.pol,x.comm,['test'],x.env.solver_max_tokens,dest,steps,48*steps)['test']
         assert ev['total']==800 and x.pol.backend.check_preemption()==0
-        return dict(id=info,**ev,start=start,end=logs[-1]['after'],n=576,
+        return dict(id=info,**ev,start=start,end=logs[-1]['after'],n=48*steps,
                     q16=sum(a['q16'] for p in panels for a in p['score']),
                     matched=digest([[p[k] for k in ('layout','hist','drafts_hash')] for p in panels]),
                     tests=x.ident['tests'],seconds=sum(z['seconds'] for z in logs)+time.monotonic()-t0)
