@@ -67,8 +67,20 @@ class Engine:
             ['</question>'] if phase in ('curriculum','pool') else ['</answer>','\n```output','\n\nProblem:','\n\nQuestion:'])
         if self.epoch!='eval/' and phase.startswith(('judge-','execute-')) and phase[-1] in '012':
             stops=stops+['\n```\n','\n```\r\n']
+        vd_answer=(self.epoch!='eval/' and os.environ['OCTO_ARM']=='OctoVD'
+                   and os.environ['INA_BENCH'] in ('crux','erdos')
+                   and phase in ('vd-vote-generate','vd-vote-regenerate','vd-tail-regenerate','solver'))
         if os.environ['OCTO_ARM']!='OctoAgent0':
             stops=['</answer>'] if prompts[0].endswith('<answer>\n(1)') else None
+            if (self.epoch!='eval/' and os.environ['OCTO_ARM']=='OctoVD'
+                    and phase in ('generate','regenerate')):
+                stops=['</question>']
+            if vd_answer:
+                assert all(p.endswith('<answer>') for p in prompts)
+                stops=['</answer>']
+            if (self.epoch!='eval/' and os.environ['OCTO_ARM']=='OctoCP'
+                    and os.environ['INA_BENCH']=='crux' and phase in ('solver','probe-labels','cp-check')):
+                stops=['</answer>']
         params=[SamplingParams(n=n,temperature=0 if greedy else 1.,max_tokens=caps[i],stop=stops,
                                include_stop_str_in_output=True,seed=(int(key[:7],16)+i*n),stop_token_ids=[128001]) for i in range(len(inp))]
         sched=self.llm.llm_engine.scheduler
@@ -89,7 +101,8 @@ class Engine:
             sc.max_num_seqs=n0
         preempt=sched[0].num_cumulative_preemption-before
         if preempt:raise RuntimeError((tag,"KV preemptions",preempt))
-        rows=[[dict(y=o.text,ids=list(o.token_ids),stop=o.finish_reason) for o in s.outputs] for s in outs]
+        # Scoring sees the full tagged answer. Only sampled ids enter the learner.
+        rows=[[dict(y=('<answer>' if vd_answer else '')+o.text,ids=list(o.token_ids),stop=o.finish_reason) for o in s.outputs] for s in outs]
         assert len(rows)==len(prompts) and all(len(r)==n for r in rows)
         info=dict(tag=tag,worst=worst,blocks=kv.num_gpu_blocks,preemptions=preempt,before=n0,limit=limit,restored=sc.max_num_seqs,
                   truncated=sum(x['stop']=='length' for r in rows for x in r),model=self.label,cap=cap,n=n,groups=len(rows),

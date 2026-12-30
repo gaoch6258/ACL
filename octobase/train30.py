@@ -99,23 +99,28 @@ def main():
         e.epoch=str(r-1)+'/';e.meter=[]
         start=time.monotonic()
         torch.cuda.reset_peak_memory_stats()
+        solver_steps=f.steps['solver']
         d,delta,stats=round30(e,f,st)
         sec=time.monotonic()-start
         u=before+delta;n=len(d['results'])
         assert all(x['preemptions']==0 for x in e.meter) and math.isfinite(stats['grad'])
         st.update(step=r,q=st['q']+n,solver_queries=u,empty=0 if delta else st['empty']+1,sec=st['sec']+sec,
                   eval_due=u//1024>before//1024 or u==BUDGET)
+        if arm in ('OctoVD','OctoCP'):
+            st['no_solver_update']=0 if f.steps['solver']>solver_steps else st.get('no_solver_update',0)+1
         rec=dict(round=r,questions=st['q'],solver_queries=u,updates=dict(f.steps),unique=n,solver_samples=8*n,grad_norm=stats['grad'],
                  cost=e.meter,detail=d,sec=sec,qph=u*3600/st['sec'],train_preemptions=0,peak_gib=torch.cuda.max_memory_allocated()/2**30)
         save(OUT/'rounds'/f'round-{r:06d}.json',rec)
         print('O30_ROUND',r,u,n,f.steps,flush=True)
-        if r in gate or st['eval_due'] or r%8==0 or stop or st['empty']>=32 or (OUT.parent/'HOLD').exists():f.snapshot(st)
+        stalled=st.get('no_solver_update',0)>=20
+        if r in gate or st['eval_due'] or r%8==0 or stop or st['empty']>=32 or stalled or (OUT.parent/'HOLD').exists():f.snapshot(st)
         if r in gate:
             assert f.restore(verify=True)==st
             proof=dict(round=r,queries=u,updates=f.steps,qph=rec['qph'],peak=rec['peak_gib'],preemptions=0,verified=True)
-            if r==10 and (not u or not any(f.steps.values())):raise RuntimeError('no optimization progress at R10')
+            if r==10 and (not u or not f.steps['solver']):raise RuntimeError('no solver optimization progress at R10')
             save(OUT/f'gate-{r:02d}.json',proof)
         if st['empty']>=32:raise RuntimeError('no countable query in 32 rounds')
+        if stalled:raise RuntimeError('no solver optimization progress for 20 rounds')
         if st['eval_due']:drain();evaluate()
     drain()
     if st['solver_queries']==BUDGET:

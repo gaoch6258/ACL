@@ -64,7 +64,7 @@ def ballot(e,tag,b,tasks,prompts):
            truncated=sum(a["stop"]=="length" for xs in vectors for a in xs),
            high=sum(10*h>7*VOTES for h in counts),low=sum(10*h<3*VOTES for h in counts),
            hits=sum(hit(b,t,a) for (_,t),xs in zip(tasks,vectors) for a in xs),
-           calls=sum(map(len,keys)))
+           calls=sum(map(len,keys)), parsed=sum(k is not None for row in keys for k in row))
 ALPHA = {'4': .85, '8': .75}
 FIELDS = dict(knights='A B C D E F G H I J',
               crux='code x def f(x): return',
@@ -81,6 +81,26 @@ def protected(tok, b):
     for text in (*FORMAT, *words, *(' '+w for w in words)):
         keep.update(tok.encode(text, add_special_tokens=False))
     return sorted(keep)
+
+EXAMPLES = {
+    'knights': {"A":"not B","B":"A or C","C":"B and not A"},
+    'crux': {"code":"def f(x): return sum(x[::2])","x":[3,4,5,1]},
+    'erdos': {"n":5,"edges":[[0,1],[1,2],[2,3]],"query":"components"},
+    'omega6': {"kind":"gcd","a":84,"b":126},
+}
+
+def problem_prompt(e,b):
+    # The environment computes the label. A proposal ends with the instance.
+    example=json.dumps(EXAMPLES[b],separators=(',',':'))
+    tip={'knights':' Use compound expressions; every speaker must be defined. Do not use English sentences.',
+         'crux':' Use a short one-line function with a return expression and a matching input.'}.get(b,'')
+    return e.chat(
+        'Invent one fully specified mathematics problem. '+SPEC[b]+tip+
+        ' Put exactly one JSON object between <question> and </question>. '
+        'Use double-quoted keys and JSON arrays. Give only the problem instance, with no solution. '
+        f'For example: <question>{example}</question>. '
+        'Invent a different instance.'
+    )+'<question>\n'
 
 def masked_batch(e, b, step, tag, count):
     # One shared mask per rollout batch, deterministically redrawn after each
@@ -101,9 +121,7 @@ def masked_batch(e, b, step, tag, count):
         calls += 1
         return logits.masked_fill_(mask, -torch.inf)
 
-    prompt = e.chat('Invent one new challenging but solvable problem. '+SPEC[b]+
-                    ' Choose the complete instance yourself. Inside <question> write only the complete JSON object. '
-                    'Close with </question>, then give your own answer in \\boxed{...}.')+'<question>\n'
+    prompt = problem_prompt(e,b)
     hook = e.net.logits_processor.register_forward_hook(constrain)
     try:
         samples = e.gen(tag, [prompt]*count, 1, 768)
@@ -117,11 +135,13 @@ def masked_batch(e, b, step, tag, count):
                               digest=hashlib.sha256(keep.numpy().tobytes()).hexdigest()[:16])
 
 def parse(b, a):
-    raw, sep, answer = a['y'].partition('</question>')
-    if not sep or a['stop']=='length' or not re.search(r'\\boxed\{.+\}',answer,re.S):
+    raw, sep, _ = a['y'].partition('</question>')
+    if not sep or a['stop']=='length':
         return None
     try:
         x = decode(b, raw.strip().removeprefix('<question>').strip())
+        if b in ('crux','knights') and x==decode(b,json.dumps(EXAMPLES[b])):
+            return None
         if b != 'knights':
             f = env.family(b, x)
             if f not in env.FAMILIES[b]:
@@ -153,7 +173,15 @@ def choice(b, t, a):
         return None
 
 def ask(e,b,t):
-    return knights.ask(e,'deduction',t) if b=='knights' else env.ask(e,b,'deduction',t)
+    if b=='knights':
+        return knights.ask(e,'deduction',t)
+    if b in ('crux','erdos'):
+        from domains import forward
+        question=forward(b,t['x'])
+        if b=='crux':
+            question=question.replace('Trace the function step by step, then give','Give',1)
+        return e.chat(question+' Return only the final value and close </answer>.')+'<answer>'
+    return env.ask(e,b,'deduction',t)
 
 def hit(b,t,a):
     reward = knights.reward('deduction',t,a) if b=='knights' else env.reward(b,'deduction',t,a)
