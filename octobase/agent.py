@@ -91,6 +91,8 @@ def act(e,b,qs,tag,n,tools=True,greedy=False):
           'Each call starts fresh. Use print, Python builtins and math only. You will receive the output. '
           'Finish with <answer>value</answer>.' if tools else 'Give just the final answer in the tags.')
     start=[inst+'\nProblem: '+q+('\nSolution:\n' if tools else '\n<answer>') for q in qs]
+    if b=='crux' and not tools:
+        start=['Predict one Python literal on the next line. No explanation.\n>>> '+q.split('\n',1)[1].replace('\nCall: ','\n>>> ')+'\n' for q in qs]
     tracks=[dict(p=p,turns=[],calls=0,ok=0,v=None,left=CAP[b]) for p in start for _ in range(n)]
     active=tracks
     for turn in range(4 if tools else 1):
@@ -167,7 +169,9 @@ def run(e,f,b,limit,trial,left=30000):
     candidates=candidates[:left]
     limit=min(limit,left-len(candidates))
     curated=[];scores=[]
+    parsed=[]
     for r,g in zip(candidates,act(e,b,[r['q'] for r in candidates],'vote',9,False),strict=True):
+        parsed.append(sum(z["v"] is not None for z in g))
         mode,s=vote(g,True);scores.append(s)
         if .3<=s<=.8 and len(curated)<limit:
             r.update(mode=mode,score=s);curated.append(r)
@@ -183,5 +187,5 @@ def run(e,f,b,limit,trial,left=30000):
                             actions=[[a['y'] for _,a in x['turns']] for x in g]))
     stat=f.train('solver',rows)
     prop=[{k:r[k] for k in ('raw','calls','ok','reward','penalty','score','agree') if k in r} for r in batch]
-    return dict(proposals=prop,valid=len(valid),pool_valid=len(candidates),pool_scores=scores,
+    return dict(proposals=prop,valid=len(valid),pool_valid=len(candidates),pool_scores=scores,pool_parsed=parsed,
                 results=results,proposer=pstat,solver=stat)

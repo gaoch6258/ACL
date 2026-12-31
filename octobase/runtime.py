@@ -67,6 +67,8 @@ class Engine:
             ['</question>'] if phase in ('curriculum','pool') else ['</answer>','\n```output','\n\nProblem:','\n\nQuestion:'])
         if self.epoch!='eval/' and phase.startswith(('judge-','execute-')) and phase[-1] in '012':
             stops=stops+['\n```\n','\n```\r\n']
+        if os.environ['OCTO_ARM']=='OctoAgent0' and os.environ['INA_BENCH']=='crux' and phase=='vote-0':
+            stops=['\n','</answer>']
         vd_answer=(self.epoch!='eval/' and os.environ['OCTO_ARM']=='OctoVD'
                    and os.environ['INA_BENCH'] in ('crux','erdos')
                    and phase in ('vd-vote-generate','vd-vote-regenerate','vd-tail-regenerate','solver'))
