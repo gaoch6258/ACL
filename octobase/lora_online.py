@@ -17,7 +17,10 @@ from runtime import MODEL, OUT, save
 
 CFG = PolicyConfig(model=MODEL, updates_per_round=4,
                    train_token_budget=int(os.environ.get('TRAIN_TOKENS', 4096)))
-OPTIONS = dict(finetune='lora', base='OctoThinker-3B-Hybrid-Base', lr=CFG.lr, kl=CFG.kl_coef,
+assert (os.environ['OCTO_ARM'],os.environ['INA_BENCH']) in {('OctoVD','knights'),('OctoCP','crux'),('OctoCP','omega6')}
+assert CFG.lr==1e-5
+CFG.lr=1e-6
+OPTIONS = dict(diagnostic='lr1e-6-both-31',finetune='lora', base='OctoThinker-3B-Hybrid-Base', lr=CFG.lr, kl=CFG.kl_coef,
                rank=CFG.lora_rank, alpha=CFG.lora_alpha, targets=CFG.lora_targets,
                dropout=0, grad_clip=CFG.grad_clip, role_balance=CFG.role_balance,
                updates_per_round=CFG.updates_per_round, weight_decay=0)

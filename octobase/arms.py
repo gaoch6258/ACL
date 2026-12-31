@@ -1,5 +1,5 @@
 """Single-domain ports of GG+exec, G-Zero and CP. No held-out or Direct imports."""
-import math, os, random, re, statistics, zlib
+import ast, math, os, random, re, statistics, zlib
 from collections import Counter
 from runtime import CAP
 from step import group
@@ -13,6 +13,9 @@ def instruction(b):
 def solve_prompt(e,b,q,h=''):
     text=q+('\nHint: '+h if h else '')
     if b=='knights':return knight_prompt(text)
+    if b=='crux':
+        return e.chat(text+'\nTrace the function on the specified input. Write exactly one Python literal '
+                      'for the result inside <answer>...</answer>.')
     return e.chat(text+'\nGive a concise solution and put only the final answer in '+r'\boxed{...}.')
 
 def gate(e,b,st,limit):
@@ -56,7 +59,10 @@ def gate(e,b,st,limit):
 def generate(e,f,b,tag,n,hints=False):
     f.serve('proposer')
     spec=('Follow it with <hint>one useful strategy without the answer</hint>.' if hints else 'Do not answer the problem.')
-    p=e.chat('Design a new challenging, fully specified question about '+instruction(b)+' Write <question>the full question</question>. '+spec)+'<question>'
+    topic=instruction(b)
+    if b=='crux':
+        topic+=' Provide one short deterministic Python function and an explicit literal input. Avoid constant-return functions and require tracing or computation on that input.'
+    p=e.chat('Design a new challenging, fully specified question about '+topic+' Write <question>the full question</question>. '+spec)+'<question>'
     g=e.gen(tag,[p],n,768)[0]
     valid=[]
     for i,a in enumerate(g):
@@ -67,8 +73,28 @@ def generate(e,f,b,tag,n,hints=False):
     f.serve()
     return p,g,valid
 
+def crux_literal(x):
+    if type(x) is dict:
+        return 'dict:'+repr(sorted((crux_literal(k),crux_literal(v)) for k,v in x.items()))
+    if type(x) in (tuple,list):
+        return type(x).__name__+':'+repr([crux_literal(v) for v in x])
+    if type(x) is set:
+        return 'set:'+repr(sorted(crux_literal(v) for v in x))
+    return type(x).__name__+':'+repr(x)
+
+def cp_answer(b,row):
+    if b!='crux':
+        return response(b,row['y'])
+    matches=re.findall(r'<answer>(.*?)</answer>',row['y'],re.S)
+    if row['stop']=='length' or len(matches)!=1 or len(matches[0])>1024:
+        return ''
+    try:
+        return crux_literal(ast.literal_eval(matches[0].strip()))
+    except (ValueError,SyntaxError,TypeError,RecursionError):
+        return ''
+
 def vote(b,answers):
-    vals=[response(b,a['y']) for a in answers]
+    vals=[cp_answer(b,a) for a in answers]
     votes=Counter(x for x in vals if x)
     winner,n=votes.most_common(1)[0] if votes else ('',0)
     return winner,n,[int(x==winner) if x else -1 for x in vals]
@@ -95,10 +121,19 @@ def cp(e,f,b,st,limit):
             return st.get('previous',0.)
         e.left-=len(ps)
         outs=e.gen('cp-check',ps,1,CAP[b],True)
-        return sum(response(b,a[0]['y'])==v for (_,v),a in zip(st['probe'],outs))/len(ps)
+        return sum(cp_answer(b,a[0])==v for (_,v),a in zip(st['probe'],outs))/len(ps)
     if 'previous' not in st:st['previous']=score()
     if not e.left:return [],dict(results=[])
     p,g,valid=generate(e,f,b,'generate',32)
+    if b=='crux':
+        seen=set()
+        unique=[]
+        for item in valid:
+            question=' '.join(item[1].split())
+            if question not in seen:
+                unique.append(item)
+                seen.add(question)
+        valid=unique
     valid=[x for x in valid if all(solve_prompt(e,b,x[1])!=z[0] for z in st['probe'])][:min(limit,e.left)]
     e.left-=len(valid)
     ps=[solve_prompt(e,b,x[1]) for x in valid]
@@ -106,7 +141,9 @@ def cp(e,f,b,st,limit):
     rows=[];results=[]
     for (_,q,_),pr,a in zip(valid,ps,gs):
         v,h,rs=vote(b,a)
-        results.append(dict(q=q,vote=v,h=h))
+        results.append(dict(q=q,vote=v,h=h,parsed=sum(x!=-1 for x in rs),
+                            distinct=len({cp_answer(b,z) for z in a}-{''}),
+                            raw_distinct=len({z['y'] for z in a})))
         rows+=group(pr,a,rs)
     update=f.train('solver',rows)
     f.serve()
