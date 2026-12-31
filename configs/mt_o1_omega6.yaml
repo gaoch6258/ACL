@@ -1,0 +1,8 @@
+name: direct60-omega6
+env: {name: omega6, data_dir: data, solver_max_tokens: 2048}
+propose: {root_budget: 8, roots_per_round: 4, allow_ideas: false}
+solve: {n_initial: 8, n_full: 8, probes: [{name: direct, n: 4, max_tokens: 2048, mixed_only: true, separate_rng: true}]}
+value: {scorers: [learnability, direct_miss], count_penalty: inverse}
+credit: {normalize: true, invalid_in_parent: false, train_ideas: true}
+policy: {model: /models/Qwen2.5-3B-Instruct, backend: vllm, updates_per_round: 4}
+run: {seed: 17, question_budget: 60000, eval_every_questions: 1000, eval_splits: [test_in, test_out]}
