@@ -179,7 +179,7 @@ class VLLMBackend(Backend):
         if stream:
             import time
             from vllm.sampling_params import RequestOutputKind
-            assert self.token_only and len(requests) in (12,48)
+            assert self.token_only and len(requests) in (12,21,24,30,36,39,48)
             start_time = time.monotonic()
             for p in params:
                 p.output_kind = RequestOutputKind.CUMULATIVE

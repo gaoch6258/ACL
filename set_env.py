@@ -318,6 +318,22 @@ def edit(a, b):
     return 1 - row[-1] / max(len(a), len(b), 1)
 
 
+def exact_erdos(g,h):
+    try:
+        import igraph as ig
+    except ImportError:
+        if hasattr(nx,"vf2pp_is_isomorphic"):
+            return nx.vf2pp_is_isomorphic(g,h,node_label="c")
+        return nx.is_isomorphic(g,h,node_match=lambda a,b:a["c"]==b["c"])
+    def make(x):
+        order=list(x)
+        ix={u:i for i,u in enumerate(order)}
+        z=ig.Graph(n=len(order),edges=[(ix[u],ix[v]) for u,v in x.edges()])
+        return z,[int(x.nodes[u]["c"]=="True") for u in order]
+    l,a=make(g)
+    r,b=make(h)
+    return l.isomorphic_bliss(r,color1=a,color2=b)
+
 def sims(b, a, c):
     sa, sc = a["sig"], c["sig"]
     x, y = a["obj"], c["obj"]
@@ -328,7 +344,7 @@ def sims(b, a, c):
         if b == "erdos":
             struct = 0.7 * struct + 0.3 * (sa[0] == sc[0])
         if same:
-            same = nx.is_isomorphic(
+            same = exact_erdos(graph(b,x),graph(b,y)) if b=="erdos" else nx.is_isomorphic(
                 graph(b, x), graph(b, y), node_match=lambda a, b: a["c"] == b["c"]
             )
         inst = struct
