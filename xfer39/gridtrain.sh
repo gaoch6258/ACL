@@ -11,7 +11,10 @@ export RSI_NODE_CACHE="${RSI_NODE_CACHE:-/tmp/gch-rsi-cache-$UID}"
 unset INA_ERDOS_40G INA_H_WARM INA_H_FORK_ROUND
 export TMPDIR="$RSI_NODE_CACHE/tmp"
 mkdir -p "$TMPDIR" "$4"
-exec 9>"$4/gridtrain.lock"
+[[ $GRID_STAGE =~ ^(40|200|400)$ && $GRID_SEED =~ ^380[123]$ && ${GRID_PART:-0} =~ ^[0-9]+$ ]]
+lane="$4/r$GRID_STAGE/$GRID_SEED/part${GRID_PART:-0}"
+mkdir -p "$lane"
+exec 9>"$lane/gridtrain.lock"
 flock -n 9
 exec 8>"/tmp/field-q3-$UID-$1.lock"
 flock -n 8
@@ -26,7 +29,7 @@ export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 VLLM_NO_USAGE_STATS=1 DO_NOT_TRAC
 export RSI_MAX_LORAS=3 RSI_TOKEN_ONLY=1 RSI_REUSE_BATCH=1
 export INA_F_SIZE=4 INA_ARM=F4ND INA_BENCH=crux
 export INA_MODEL="$RSI_NODE_CACHE/models/Qwen3-4B-Base"
-for stage in 40 200 400;do
+for stage in "$GRID_STAGE";do
   "$NATIVE_ENV/bin/python" -u "$here/gridtrain.py" "$2" "$3" "$4" "$stage"
 done
-test -s "$4/complete.json"
+test -s "$lane/complete.json"
