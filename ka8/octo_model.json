@@ -1,0 +1,50 @@
+{
+  "repo": "OctoThinker/OctoThinker-8B-Hybrid-Base",
+  "revision": "f46486542a5bc708ecac481851da678382fabbaa",
+  "files": {
+    "config.json": [
+      896,
+      "bda3c749033651bca92960915f68f9c7b84d6885"
+    ],
+    "evaluation_results.json": [
+      2310,
+      "8c76466cf8f5bcde20594927ae96ded0faadf98a"
+    ],
+    "generation_config.json": [
+      121,
+      "3e7e0c15f40da9714bb22b2538535cb5f42ba774"
+    ],
+    "model-00001-of-00004.safetensors": [
+      4976698672,
+      "86914f8b9145c246f348cf2e26d231ed3acd9063fd8183d49f1e5b551a0570ba"
+    ],
+    "model-00002-of-00004.safetensors": [
+      4999802720,
+      "9943b00c2ae4f6033231af114c7e970115e9aa37f1de452200fa9c05ead0fa20"
+    ],
+    "model-00003-of-00004.safetensors": [
+      4915916176,
+      "337b8af49b4ec0829d7ef9d3a0f061e85a58d7889d1d30f400f7f3ba3cfd0bf4"
+    ],
+    "model-00004-of-00004.safetensors": [
+      1168138808,
+      "10bf2da75a9f29c7cd7e8d64dec9635b96f71502ca246f715432778c6d7822f8"
+    ],
+    "model.safetensors.index.json": [
+      23950,
+      "0fd8120f1c6acddc268ebc2583058efaf699a771"
+    ],
+    "special_tokens_map.json": [
+      301,
+      "cfabacc2620186cd3dd4b1dde9a37e057208636e"
+    ],
+    "tokenizer.json": [
+      17209920,
+      "6b9e4e7fb171f92fd137b777cc2714bf87d11576700a1dcd7a399e7bbe39537b"
+    ],
+    "tokenizer_config.json": [
+      50526,
+      "795f75993a20250b35fee4a0685d080b1a01ab2b"
+    ]
+  }
+}

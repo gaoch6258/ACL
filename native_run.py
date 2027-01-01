@@ -234,6 +234,8 @@ def main():
     if arm.startswith("E"):
         assert bench==("knights" if arm=="E6" else "crux")
         meta.update(sampling=explore.sampling(arm),fork=fork_digest(arm) if formal else None)
+    assert bench=='knights' and arm=='F4'
+    meta['admission']='KA01-per-role-round-10pct'
     meta.update(size=3,recipe_size=4,backbone=MANIFEST,prompt_format="bos-question-answer-v1",eos_ids=[128001])
     from transformers import AutoTokenizer
     meta['input_manifest']=check_inputs(AutoTokenizer.from_pretrained(pc.model,local_files_only=True),env)
@@ -397,7 +399,7 @@ def main():
                 dest,
                 r,
                 q,
-                limit=cfg.run.eval_limit,
+                limit=cfg.run.eval_limit, archive=True,
             )
             assert all(
                 scores[label][k]["total"] == (cfg.run.eval_limit or n)

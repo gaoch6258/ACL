@@ -180,13 +180,23 @@ def fill(policy, e, mode, band, agent, batches, reasons, stats, sampler="standar
                         stats[channel+"_offslot"] += 1
                         continue
                     t["target"] = target
+                if e.name=="knights" and "avoid" not in b:
+                    from ka01 import allow
+                    if not allow(stats, agent, t["task"].gold):
+                        continue
                 if "avoid" in b:
                     from seven import motifs
                     candidates.append((b["avoid"] in motifs(e.name,t["obj"]),t,seq,text))
                     continue
                 accept(b,t,seq,text,agent,e,p0,stats,channel,numeric,root)
             if candidates:
-                hit,t,seq,text=min(candidates,key=lambda z:z[0])
+                if e.name=="knights":
+                    from ka01 import allow
+                    pick=next((x for x in sorted(candidates,key=lambda z:z[0]) if allow(stats,agent,x[1]["task"].gold)),None)
+                    if pick is None:continue
+                    hit,t,seq,text=pick
+                else:
+                    hit,t,seq,text=min(candidates,key=lambda z:z[0])
                 outcome="fallback" if hit else "switched" if candidates[0][0] else "clear"
                 t.update(mask=b["avoid"],mask_result=outcome)
                 stats["mask_"+outcome]+=1
