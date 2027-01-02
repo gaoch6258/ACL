@@ -19,3 +19,12 @@ Gate tied gains by panel for sparse intermediate authors. Use separate lagged RM
 copy and invalid penalties. The last Trainer uses original F4 quality and row advantages.
 Acceptance checks R1/R3/R10 are part of formal training. Check coverage, U24 preemptions,
 per-role norms, actual checkpoint hashes, and 800/296 test set. HOLD stops at safe boundary.
+
+## Extending the same protocol to Knights and OMEGA
+Use separate new job roots knights-T4 .. knights-T6 and omega6-T4 .. omega6-T6.
+Do not replace the code used to resume prior runs. Knights uses the 500-item
+BaseKnights test and E3 for intermediate authors. For each topic the previous
+terminal panel supplies paired replay drafts as in F4. All edits in one column
+use identical name seeds. OMEGA rotates all six families, assigning each draft's
+structural quota to every matched edit. Evaluate test_in only (600 items).
+The aggregate stays at agents.C. The six 100-item splits are in agents.C.families.

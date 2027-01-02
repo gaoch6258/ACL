@@ -1,6 +1,8 @@
 """Fixed-width counterfactual continuations. Agent 2 is always the final Solver."""
 
 import math
+import final_two
+from final_three import name_seed
 import random
 from collections import Counter
 from types import SimpleNamespace
@@ -52,11 +54,11 @@ def cycle(policy, e, r, select, memory, n):
         return f4_cycle(
             policy, e, SimpleNamespace(world=1), r, select, 30000, memory, "F4"
         )
-    assert e.name in ("crux", "erdos") and n in (4, 5, 6)
+    assert e.name in ("crux", "erdos", "knights", "omega6") and n in (4, 5, 6)
     bs = steps(n)
     tags = labels(n)
     band = BANDS[e.name][(r - 1) % len(BANDS[e.name])]
-    topic = ("code_o" if e.name == "crux" else e.name, band)
+    topic = ("code_o" if e.name == "crux" else band if e.name == "omega6" else e.name, band)
     rng = random.Random(f"set-17-{r}")
     hist = [memory.refs(topic, rng) for _ in range(3)]
     plans = [routes(n, rng) for _ in range(3)]
@@ -82,7 +84,11 @@ def cycle(policy, e, r, select, memory, n):
             errors=[],
             goal=GOAL,
         )
+        if e.name == "knights":
+            b["name_seed"] = 180000 + 24 * r + 4 * i + slot
         if draft is not None:
+            if e.name == "omega6":
+                b.update(target=draft["target"], structural=True)
             b.update(width=1, draft=draft["obj"])
             if not prior or draft is not prior[0]:
                 anchors.append(draft)
@@ -99,7 +105,7 @@ def cycle(policy, e, r, select, memory, n):
             jobs,
             why,
             channels,
-            "E3" if i and e.name == "crux" else "standard",
+            "E3" if i and e.name in ("crux", "knights") else "standard",
             1700000 + 32 * r + offset,
         )
         assert all(len(j["items"]) == j.get("width", 4) for j in jobs)
@@ -153,6 +159,8 @@ def cycle(policy, e, r, select, memory, n):
     drafts = {}
     for d, i in enumerate(bs, 1):
         drafts[d] = [batch(i, k) for k in range(3)]
+        if e.name == "knights":
+            final_two.seed(memory, topic, drafts[d], r)
         propose(i, drafts[d], "draft", d)
         order = random.Random(f"triangle-order-17-{r}-{d}")
         for b in drafts[d]:
@@ -175,10 +183,16 @@ def cycle(policy, e, r, select, memory, n):
                     assert parent["solver"] == i and "experience" in parent
                     prior = [parent]
                 jobs[row, c] = batch(i, slot, prior, drafts[d][slot]["items"][c])
+                if e.name == "knights":
+                    jobs[row, c]["name_seed"] = name_seed(r, k, c)
             propose(i, list(jobs.values()), "edit", 5 + 3 * d + k)
             cells = {}
             for (row, c), job in jobs.items():
                 (t,) = job["items"]
+                if e.name == "omega6":
+                    assert t["target"] == drafts[d][slot]["items"][c]["target"]
+                if e.name == "knights":
+                    assert t["name_seed"] == name_seed(r, k, c)
                 t.update(
                     row=row,
                     col=c,
@@ -198,6 +212,13 @@ def cycle(policy, e, r, select, memory, n):
             layer.append(cells)
         levels.append(layer)
         solve(bs[d] if d < len(bs) else 2, [t for z in layer for t in z.values()])
+    if e.name == "knights":
+        # The prior terminal panel supplies the same replay pool to each Trainer.
+        panels = [
+            [dict(items=[cells[row, c] for c in range(4)]) for row in range(4)]
+            for cells in levels[-1]
+        ]
+        final_two.remember(memory, topic, panels, r)
     assert len(seen) == sum(widths(n)) and len(samples[2]) == 384
     # Every contrast uses the same final Solver, same column and same downstream drafts.
     rms = getattr(memory, "triangle_ms", {})

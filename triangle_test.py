@@ -3,7 +3,7 @@
 from types import SimpleNamespace as NS
 import json, random, math, pickle
 from unittest.mock import patch
-from verify_native import Stream, create, Memory
+from verify_native import Stream, create, Memory, BaseKnights
 from triangle_cycle import cycle, steps, widths, routes
 import explore
 
@@ -15,14 +15,14 @@ def test(bench, n):
             c["vd_calls"] += 1
         return policy.generate(gens)
 
-    env = create(bench, None)
+    env = BaseKnights(data_dir=None) if bench == "knights" else create(bench, None)
     rand = random.Random(49)
     env.grade = lambda task, text: NS(correct=rand.randrange(2), answer_key=0)
     p = Stream()
     p.backend = NS(omega_stream=True, calls=0)
     mem = Memory()
     with patch.object(explore, "draws", generate):
-        for r in (1, 2, 3, 10, 41, 77):
+        for r in (1, 2, 3, 4, 5, 6, 7, 10, 41, 77):
             if r == 3:
                 mem = pickle.loads(pickle.dumps(mem))
             samples, s = cycle(p, env, r, lambda i: None, mem, n)
@@ -30,6 +30,10 @@ def test(bench, n):
             json.dumps(s, allow_nan=False)
             if n == 3:
                 continue
+            if bench == "knights" and r >= 6:
+                assert mem.f2_cases
+            if bench == "omega6":
+                assert all(t["obj"][0] == s["band"] for g in s["sets"] for t in g["items"])
             for k in range(3):
                 layers = []
                 for i in [0] + steps(n):
@@ -93,6 +97,6 @@ def test(bench, n):
 
 
 if __name__ == "__main__":
-    for bench in ("crux", "erdos"):
+    for bench in ("crux", "erdos", "knights", "omega6"):
         for n in range(3, 7):
             test(bench, n)

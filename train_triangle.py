@@ -19,7 +19,8 @@ from rsi.train.local_ckpt import sha, latest
 
 from triangle_cycle import cycle, labels, steps, widths
 from set_memory import Memory
-from set_env import create
+from set_env import create, SIZES
+from field_base import BaseKnights
 from collections import Counter
 import final_four as f4, higher, copy, shutil
 
@@ -120,7 +121,7 @@ def main(out):
     )
     global names
     arm = os.environ["INA_ARM"]
-    assert arm in ("T4", "T5", "T6") and size == 4 and b in ("crux", "erdos")
+    assert arm in ("T4", "T5", "T6") and size == 4 and b in ("crux", "erdos", "knights", "omega6")
     n = int(arm[1])
     names = ["default", "agentB", "agentC"] + [
         "agent" + chr(65 + i) for i in range(3, n)
@@ -182,17 +183,18 @@ def main(out):
     pc = cfg.policy
     assert pc.role_balance and (pc.lora_rank, pc.lora_alpha) == (16, 32)
     data = str(cache / cfg.env.data_dir)
-    env = create(bench, data)
+    env = BaseKnights(data_dir=data) if b == "knights" else create(bench, data)
     assert pc.model == str(
         (cache / "models" / ("Qwen3-8B-Base" if large else "Qwen3-4B-Base")).resolve()
     )
-    test_size = 296 if b == "erdos" else 800
+    split = "test_in" if b == "omega6" else "test"
+    test_size = SIZES[b][split]
     if b == "erdos":
         assert (
             sha(Path(data) / "test.jsonl")
             == "4e4cba90d7d5fbb35bb6f3916a43a31363b134b04043fb09a274043fe0feb4e8"
         )
-    assert len(env.holdout("test")) == test_size
+    assert len(env.holdout(split)) == test_size
     tags = labels(n)
     sources = {
         str(p): sha(p) for p in [*Path("rsi").rglob("*.py"), *Path(".").glob("*.py")]
@@ -212,7 +214,7 @@ def main(out):
         eval_max_seqs=24,
         groups_per_round=width,
         acceptance_rounds=[1, 3, 10],
-        sampling="E3" if b == "crux" else "standard",
+        sampling="E3" if b in ("crux", "knights") else "standard",
         seeds=list(range(17, 17 + n)),
     )
     config = out / "config.json"
@@ -339,9 +341,15 @@ def main(out):
         dest = out / "assess" / f"q{q:06d}" / "C"
         dest.mkdir(parents=True, exist_ok=True)
         (dest / "evals.jsonl").unlink(missing_ok=True)
-        score = evaluate(
-            env, policy, comm, ["test"], env.solver_max_tokens, dest, r, q, archive=True
-        )["test"]
+        results = evaluate(
+            env, policy, comm, [split], env.solver_max_tokens, dest, r, q, archive=True
+        )
+        score = results[split]
+        if b == "omega6":
+            families = {f: results[f + "_" + split] for f in env.families}
+            assert len(families) == 6 and all(v["total"] == 100 for v in families.values())
+            assert sum(v["correct"] for v in families.values()) == score["correct"]
+            score = dict(score, families=families)
         be.calls = calls[2]
         assert router.counts() == calls and score["total"] == test_size
         row = dict(
